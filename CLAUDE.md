@@ -175,6 +175,13 @@ so library code uses `penLib*`/`PEN_LIBRARY` to stay distinguishable from the fi
 always split, margin-trimmed, then baked into page mm — Blender's SVG importer makes one curve object per
 path, named after its id. Off, the export is a cleaned-up clone of the on-screen SVG (one group per layer).
 Dash patterns everywhere go through `dashPattern` (`main.js`): a pair whose dash is 0 is dropped whole.
+In both modes the last geometry step, after the margin trim, is the plot-order sort ("Sort paths to
+minimise pen travel", `sortPaths`, default on): `sortSubpathsForPlot` (`path-model.js`) reorders the
+subpaths inside each exported `<path>` (a layer, a block's layer, or a pen) by greedy nearest neighbour
+from the page origin over a k-d tree, reversing open ones where that's nearer. It never adds, drops, joins
+or moves subpaths between paths, never re-seams closed ones, and doesn't reverse at all while a group
+still has a live `stroke-dasharray` (clone mode, dashes not split). `tools/harness/sort-bench.mjs` checks
+it against a brute-force greedy.
 
 **Layout blocks vs. draw layers:** the Layout tab (`js/layout/*.js`) stacks frozen snapshots of past
 generations. They are **blocks** everywhere now, code and UI alike — a *different* concept from the

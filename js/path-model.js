@@ -1,8 +1,9 @@
 /* ================================================================
    path-model.js — the segment path model
-   The shared representation both export-time geometry passes (dash
-   splitting, splitDashedPathD, and the margin trim, trimCloneToMargins
-   via clipPathDToMargins and the little affine-matrix helpers) work
+   The shared representation the export-time geometry passes (dash
+   splitting, splitDashedPathD; the margin trim, trimCloneToMargins
+   via clipPathDToMargins and the little affine-matrix helpers; and
+   the plot-order sort, sortSubpathsForPlot/sortCloneForPlot) work
    on, plus computeDStats, which measures a finished d-string for the
    stats readout.
    Parses this app's own d-string format (space-separated M/L/C/Z
@@ -19,8 +20,8 @@
    A closed subpath keeps `closed:true` and does NOT carry an
    explicit closing segment; callers that need to walk the closing
    edge materialize it via segsWithClose().
-   Pure geometry apart from the DOM walk trimCloneToMargins does over
-   an export clone; imports nothing.
+   Pure geometry apart from the DOM walks trimCloneToMargins and
+   sortCloneForPlot do over an export clone; imports nothing.
    ================================================================ */
 export function parsePathD(d){
   const tokens = (d || '').trim().split(/\s+/);
@@ -566,4 +567,256 @@ export function trimCloneToMargins(root, dims){
     if (d) p.setAttribute('d', d);
     else p.remove();                        // entirely outside the margins — never exported
   });
+}
+
+/* ================================================================
+   Sort for plotting — the export-only reordering behind the "Sort
+   paths to minimise pen travel" checkbox. Runs after the margin trim
+   (a cut can split one stroke into pieces far apart, so only the
+   trimmed geometry has the right endpoints), on each exported <path>
+   on its own: the subpaths inside one d-string are reordered, and
+   reversed where that saves travel, but nothing is added, dropped or
+   joined, and no path moves to another group.
+   Greedy nearest neighbour, no TSP: from a starting point, repeatedly
+   take the unused subpath with an endpoint nearest the pen, entering
+   an open one at whichever end is nearer. A closed subpath has one
+   endpoint, its start, and is never reversed or re-seamed. Ties go to
+   the lower original index, start before end, so the result is fully
+   deterministic.
+   The nearest search is a static k-d tree over every endpoint that
+   drops used endpoints as it goes and skips subtrees left empty.
+   Deliberately not a uniform grid: a grid sized to the whole drawing
+   puts a small dense cluster (a Layout block far from the rest, a patch
+   of hatching) into a cell or two holding tens of thousands of
+   endpoints, rescanned on every query — quadratic; the "two clusters"
+   case in tools/harness/sort-bench.mjs took 156 s that way.
+   ================================================================ */
+function subpathEnd(sp){ return sp.segs.length ? sp.segs[sp.segs.length-1].p : sp.start; }
+// The same ink walked the other way round. Exact for both segment types:
+// a line just swaps its endpoints, and a cubic traversed backwards is the
+// cubic with its control points in reverse order.
+export function reverseSubpath(sp){
+  const pts = [sp.start];
+  for (const s of sp.segs) pts.push(s.p);
+  const segs = [];
+  for (let j = sp.segs.length-1; j >= 0; j--){
+    const s = sp.segs[j], to = pts[j];
+    segs.push(s.t === 'C' ? { t: 'C', c1: s.c2, c2: s.c1, p: to } : { t: 'L', p: to });
+  }
+  return { start: pts[pts.length-1], segs, closed: sp.closed };
+}
+
+// ---- the endpoint k-d tree ----
+// One tree over m endpoint entries (point k at entX[k], entY[k]). perm is
+// the entries reordered so every node owns one contiguous range of it,
+// split at the median of the node's wider extent; sX/sY are the
+// coordinates in perm's order, moved along with it, so the build and the
+// leaf scans read memory in sequence. Nodes are numbered in preorder, so a
+// node's left child is node+1; right < 0 marks a leaf. Every leaf holds at
+// least SORT_KD_LEAF/2 entries, so m+1 nodes is always enough.
+// A leaf's LIVE entries are always its slots nLo .. nLo+live: taking one
+// out swaps it with the last live one (kdRemove), so the search never
+// meets a used entry. On an internal node live is only a flag, "anything
+// left below", which lets the search skip whole emptied subtrees. permAt
+// is each entry's current slot.
+// These are module-level functions over one plain object rather than
+// closures inside sortSubpathsForPlot on purpose: closures re-created on
+// every call kept V8 deoptimizing them (hundreds of times per run).
+// Measured with tools/harness/sort-bench.mjs: ~0.3–0.45 s per 100k
+// subpaths in random order; an ordinary layer of a few hundred is ~1 ms.
+const SORT_KD_LEAF = 8;
+function kdTree(entX, entY, m){
+  const perm = new Int32Array(m);
+  for (let k = 0; k < m; k++) perm[k] = k;
+  const T = {
+    perm, sX: entX.slice(0, m), sY: entY.slice(0, m), permAt: new Int32Array(m), entLeaf: new Int32Array(m),
+    nLo: new Int32Array(m+1), nRight: new Int32Array(m+1), nParent: new Int32Array(m+1), live: new Int32Array(m+1),
+    nX0: new Float64Array(m+1), nY0: new Float64Array(m+1), nX1: new Float64Array(m+1), nY1: new Float64Array(m+1),
+    nodeCount: 0,
+  };
+  kdBuild(T, 0, m, -1);
+  for (let j = 0; j < m; j++) T.permAt[perm[j]] = j;
+  return T;
+}
+// Quickselect over slots [lo,hi) by key (sX or sY): afterwards slot k holds
+// the k-th smallest key, smaller-or-equal keys before it, larger-or-equal
+// after.
+function kdSelect(T, lo, hi, k, byX){
+  const perm = T.perm, sX = T.sX, sY = T.sY, key = byX ? sX : sY;
+  let l = lo, r = hi - 1;
+  while (r > l){
+    const pivot = key[(l + r) >> 1];
+    let i = l, j = r;
+    while (i <= j){
+      while (key[i] < pivot) i++;
+      while (key[j] > pivot) j--;
+      if (i <= j){
+        const t = perm[i]; perm[i] = perm[j]; perm[j] = t;
+        const x = sX[i]; sX[i] = sX[j]; sX[j] = x;
+        const y = sY[i]; sY[i] = sY[j]; sY[j] = y;
+        i++; j--;
+      }
+    }
+    if (k <= j) r = j; else if (k >= i) l = i; else break;
+  }
+}
+function kdBuild(T, lo, hi, parent){
+  const sX = T.sX, sY = T.sY;
+  const nd = T.nodeCount++;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let j = lo; j < hi; j++){
+    const x = sX[j], y = sY[j];
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  T.nLo[nd] = lo; T.nParent[nd] = parent; T.live[nd] = hi - lo;
+  T.nX0[nd] = x0; T.nY0[nd] = y0; T.nX1[nd] = x1; T.nY1[nd] = y1;
+  if (hi - lo <= SORT_KD_LEAF){
+    T.nRight[nd] = -1;
+    for (let j = lo; j < hi; j++) T.entLeaf[T.perm[j]] = nd;
+    return nd;
+  }
+  const mid = (lo + hi) >> 1;
+  kdSelect(T, lo, hi, mid, x1 - x0 >= y1 - y0);
+  kdBuild(T, lo, mid, nd);
+  T.nRight[nd] = kdBuild(T, mid, hi, nd);
+  return nd;
+}
+function kdRemove(T, k){
+  const { perm, sX, sY, permAt, live, nParent, nRight } = T;
+  const leaf = T.entLeaf[k], lo = T.nLo[leaf], j = permAt[k], last = lo + live[leaf] - 1;
+  const other = perm[last];
+  perm[j] = other; perm[last] = k;
+  permAt[other] = j; permAt[k] = last;
+  const x = sX[j]; sX[j] = sX[last]; sX[last] = x;
+  const y = sY[j]; sY[j] = sY[last]; sY[last] = y;
+  if (--live[leaf]){
+    // Tighten the leaf's box around what is still live in it — a few
+    // entries, cheap. Ancestors keep their build-time boxes: tightening
+    // those too was measured and bought nothing.
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let q = lo, e = lo + live[leaf]; q < e; q++){
+      const qx = sX[q], qy = sY[q];
+      if (qx < x0) x0 = qx; if (qx > x1) x1 = qx;
+      if (qy < y0) y0 = qy; if (qy > y1) y1 = qy;
+    }
+    T.nX0[leaf] = x0; T.nY0[leaf] = y0; T.nX1[leaf] = x1; T.nY1[leaf] = y1;
+    return;
+  }
+  // The leaf just emptied: an internal node's live is only a flag ("any
+  // entry left below"), cleared once both its children are empty — so this
+  // walk runs once per leaf, not once per removal.
+  for (let nd = leaf, p = nParent[nd]; p >= 0; nd = p, p = nParent[p]){
+    if (live[nd === p + 1 ? nRight[p] : p + 1]) break;
+    live[p] = 0;
+  }
+}
+// The nearest live entry to (px,py), or -1 when none is left; its squared
+// distance is left in T.bestD2. Ties go to the lower subpath index, then
+// its start before its end — which is why a node is pruned only when it is
+// strictly farther than the best so far.
+// The stack holds each pending node with its box distance, computed once
+// when its parent pushed it. It grows by at most one per tree level, and a
+// balanced tree over 2^31 entries is ~30 deep, so 128 is never reached.
+const KD_STACK = new Int32Array(128), KD_STACK_D2 = new Float64Array(128);
+function kdNearest(T, px, py, entSub, entEnd){
+  const { perm, sX, sY, live, nLo, nRight, nX0, nY0, nX1, nY1 } = T;
+  const stack = KD_STACK, stackD2 = KD_STACK_D2;
+  let bestK = -1, bestD2 = Infinity, sp = 1;
+  stack[0] = 0; stackD2[0] = 0;   // the root
+  while (sp){
+    const nd = stack[--sp];
+    if (!live[nd] || stackD2[sp] > bestD2) continue;
+    const r = nRight[nd];
+    if (r < 0){
+      for (let q = nLo[nd], e = nLo[nd] + live[nd]; q < e; q++){
+        const dx = sX[q] - px, dy = sY[q] - py, d2 = dx*dx + dy*dy;
+        if (d2 > bestD2) continue;
+        const k = perm[q];
+        if (d2 < bestD2 || entSub[k] < entSub[bestK] ||
+            (entSub[k] === entSub[bestK] && entEnd[k] < entEnd[bestK])){ bestK = k; bestD2 = d2; }
+      }
+      continue;
+    }
+    // Nearer child popped first.
+    const l = nd + 1;
+    const lx = Math.max(nX0[l] - px, 0, px - nX1[l]), ly = Math.max(nY0[l] - py, 0, py - nY1[l]);
+    const rx = Math.max(nX0[r] - px, 0, px - nX1[r]), ry = Math.max(nY0[r] - py, 0, py - nY1[r]);
+    const dl = lx*lx + ly*ly, dr = rx*rx + ry*ry;
+    if (dl <= dr){ stack[sp] = r; stackD2[sp++] = dr; stack[sp] = l; stackD2[sp++] = dl; }
+    else { stack[sp] = l; stackD2[sp++] = dl; stack[sp] = r; stackD2[sp++] = dr; }
+  }
+  T.bestD2 = bestD2;
+  return bestK;
+}
+
+// Subpaths reordered for plotting, starting from the point `from`.
+// allowReverse false keeps every subpath's own direction (entered at its
+// start only) — needed while a stroke-dasharray is still live, since the
+// dash pattern restarts at each subpath's start and a reversal would
+// shift it. Returns the new list and its pen-up travel: the sum of the
+// jumps between consecutive subpaths, in the subpaths' own units (the
+// approach from `from` to the first one is not counted).
+// Subpaths without segments are dropped — emitPathD writes nothing for
+// them anyway.
+export function sortSubpathsForPlot(subpaths, from, allowReverse = true){
+  const src = subpaths.filter(sp => sp.segs.length);
+  const n = src.length;
+  if (!n) return { subpaths: src, travel: 0 };
+  // Endpoint entries: every subpath's start, plus an open one's end when it
+  // may be entered from there (and the end is a different point at all).
+  const entSub = new Int32Array(2*n), entEnd = new Uint8Array(2*n);
+  const entX = new Float64Array(2*n), entY = new Float64Array(2*n);
+  const entsOf = new Int32Array(2*n).fill(-1);   // subpath -> its (up to two) entries
+  let m = 0;
+  for (let i = 0; i < n; i++){
+    const sp = src[i], s = sp.start, e = subpathEnd(sp);
+    entSub[m] = i; entEnd[m] = 0; entX[m] = s[0]; entY[m] = s[1]; entsOf[2*i] = m++;
+    if (allowReverse && !sp.closed && (e[0] !== s[0] || e[1] !== s[1])){
+      entSub[m] = i; entEnd[m] = 1; entX[m] = e[0]; entY[m] = e[1]; entsOf[2*i + 1] = m++;
+    }
+  }
+  const T = kdTree(entX, entY, m);
+  const out = [];
+  let travel = 0, px = from[0], py = from[1];
+  for (;;){
+    const k = kdNearest(T, px, py, entSub, entEnd);
+    const i = entSub[k];
+    if (out.length) travel += Math.sqrt(T.bestD2);
+    const taken = entEnd[k] ? reverseSubpath(src[i]) : src[i];
+    out.push(taken);
+    if (out.length === n) break;
+    kdRemove(T, entsOf[2*i]);
+    if (entsOf[2*i + 1] >= 0) kdRemove(T, entsOf[2*i + 1]);
+    const e = subpathEnd(taken);
+    px = e[0]; py = e[1];
+  }
+  return { subpaths: out, travel };
+}
+// Applies the sort to every path in an export clone, each in its own
+// local units — distances there are the page's up to one uniform scale
+// (every transform this app writes is translate/rotate/uniform scale), so
+// the order is the one a page-mm sort would pick. The pen starts at the
+// page origin, mapped into that same local space. A path whose group still
+// carries a stroke-dasharray (dash splitting off) is only reordered, never
+// reversed. Returns the pen-up travel within paths, in page mm (the jumps
+// between one path and the next are the plotter's business, not counted).
+export function sortCloneForPlot(root){
+  let travelMm = 0;
+  root.querySelectorAll('path').forEach(p => {
+    const subpaths = parsePathD(p.getAttribute('d') || '');
+    if (subpaths.length < 2) return;        // nothing to reorder — left byte-for-byte
+    const ctm = ctmWithinRoot(p, root);
+    const inv = matInvert(ctm);
+    if (!inv) return;                       // collapsed transform — nothing sane to measure in, leave it
+    let dashed = false;
+    for (let el = p; el && el !== root; el = el.parentNode){
+      if (el.getAttribute && el.getAttribute('stroke-dasharray')){ dashed = true; break; }
+    }
+    const sorted = sortSubpathsForPlot(subpaths, matApply(inv, [0, 0]), !dashed);
+    p.setAttribute('d', emitPathD(sorted.subpaths));
+    const mmPerUnit = Math.sqrt(Math.abs(ctm.a*ctm.d - ctm.b*ctm.c));   // the uniform scale
+    travelMm += sorted.travel * mmPerUnit;
+  });
+  return travelMm;
 }

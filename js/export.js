@@ -8,14 +8,15 @@
      on  — buildPenPathsExport, a freshly built file holding one <path>
            per pen, baked into page mm, so an importer that makes one
            object per path (Blender's) gets one object per pen.
-   Both run dash splitting and the margin trim (path-model.js) on the
-   EXPORT data only: the live document always keeps its full geometry,
-   and the on-screen trim is merely the page-coloured mask over the band
-   outside the margins (buildTrimMaskGroup in paper-layout.js).
+   Both run dash splitting, the margin trim and then the plot-order sort
+   (path-model.js) on the EXPORT data only: the live document always
+   keeps its full geometry and order, and the on-screen trim is merely
+   the page-coloured mask over the band outside the margins
+   (buildTrimMaskGroup in paper-layout.js).
    ================================================================ */
 import { $, PEN_LIBRARY, SVG_NS, downloadFile, penById, svgEl } from './main.js';
 import { layers } from './layers.js';
-import { clipPathDToMargins, ctmWithinRoot, emitPathD, matApply, matInvert, parsePathD, splitDashedPathD, trimCloneToMargins } from './path-model.js';
+import { clipPathDToMargins, ctmWithinRoot, emitPathD, matApply, matInvert, parsePathD, sortCloneForPlot, sortSubpathsForPlot, splitDashedPathD, trimCloneToMargins } from './path-model.js';
 import { activeTab, gatherSettings, lastResult } from './panel-controls.js';
 import { blockLayerPenId, blocks, computeLayoutPaperDims, createBlockDom, updateBlockStyle } from './layout/layout-model.js';
 import { computePaperLayout } from './paper-layout.js';
@@ -35,12 +36,15 @@ import { modelName } from './viewport/viewport3d.js';
    trim — and only then is baked into page mm through its transform chain
    (ctmWithinRoot, the same matrix the trim already uses). Baking is exact
    for curves too: an affine map of a cubic's control points is that
-   cubic's image. Subpaths are appended in paint order (Preview: fills
+   cubic's image. Subpaths are collected in paint order (Preview: fills
    first, silhouette last; Layout: blocks bottom to top, same layer order
-   within each), so that is also the plot order within a pen. The pens'
-   paths follow paint order too, each at its topmost layer's depth, so the
-   file stacks like the screen (library order would invert it whenever a
-   top layer's pen sits early in the library).
+   within each), which stays the plot order within a pen unless "Sort
+   paths to minimise pen travel" is on: then each pen's subpaths, from
+   every layer and block it draws, are reordered as one list
+   (sortSubpathsForPlot, in page mm from the page origin). The pens'
+   paths follow paint order either way, each at its topmost layer's depth,
+   so the file stacks like the screen (library order would invert it
+   whenever a top layer's pen sits early in the library).
    Coordinates are written with 3 decimals: page mm is a much coarser unit
    than the solver-px the ordinary export writes at 2.
    A pen's id is its 1-based library position (zero-padded to at least two
@@ -54,6 +58,8 @@ function penExportId(pen){
   const n = String(PEN_LIBRARY.indexOf(pen) + 1).padStart(digits, '0');
   return 'pen' + n + '_' + pen.name.replace(/[^A-Za-z0-9_.-]/g, '_');
 }
+// Returns the file's root <svg> and the pen-up travel within pens, in
+// page mm (null when the sort is off).
 function buildPenPathsExport(isLayout, dims){
   // Every visible layer group, in paint order, with the pen it draws with.
   const sources = [];
@@ -121,8 +127,16 @@ function buildPenPathsExport(isLayout, dims){
   // same way the screen does. A pen is one path and so has one depth: it
   // sits at its highest layer's, so that layer still covers the pens below.
   const pens = [...byPen.keys()].sort((a, b) => topmost.get(a) - topmost.get(b));
+  const sort = $('sortPaths').checked;
+  let travelMm = sort ? 0 : null;
   for (const pen of pens){
-    const d = emitPathD(byPen.get(pen), 3);
+    let subpaths = byPen.get(pen);
+    if (sort){
+      const sorted = sortSubpathsForPlot(subpaths, [0, 0]);   // dashes are always split here, so reversing is safe
+      subpaths = sorted.subpaths;
+      travelMm += sorted.travel;
+    }
+    const d = emitPathD(subpaths, 3);
     if (!d) continue;                          // this pen has no visible ink — no path at all
     const path = svgEl('path');
     path.setAttribute('id', penExportId(pen));
@@ -134,7 +148,7 @@ function buildPenPathsExport(isLayout, dims){
     path.setAttribute('d', d);
     svg.appendChild(path);
   }
-  return svg;
+  return { svg, travelMm };
 }
 
 /* The Export button. Named rather than the anonymous listener it used to
@@ -147,9 +161,9 @@ function exportSvg(){
   } else if (!lastResult){ $('statusL').textContent = 'generate first'; return; }
 
   const layout = isLayout ? computeLayoutPaperDims() : computePaperLayout();
-  let out;
+  let out, travelMm = null;
   if ($('penPathsExport').checked){
-    out = buildPenPathsExport(isLayout, layout);
+    ({ svg: out, travelMm } = buildPenPathsExport(isLayout, layout));
   } else {
     // The ordinary export: a cleaned-up clone of the on-screen SVG, one group
     // per layer (per block per layer in Layout), exactly as drawn.
@@ -205,13 +219,16 @@ function exportSvg(){
         g.removeAttribute('stroke-dasharray');
       });
     }
-    // Deliberately the very last geometry step, after dash splitting: each
-    // dash piece is then clipped in its own right, so the dash rhythm in the
-    // file is the one the preview showed rather than one that restarts at
-    // wherever the margin happened to cut a path. Same paper description the
-    // rest of this export is built from, so the clip lands exactly on the
-    // margin guide the preview draws.
+    // After dash splitting: each dash piece is then clipped in its own right,
+    // so the dash rhythm in the file is the one the preview showed rather
+    // than one that restarts at wherever the margin happened to cut a path.
+    // Same paper description the rest of this export is built from, so the
+    // clip lands exactly on the margin guide the preview draws.
     if ($('trimToMargins').checked) trimCloneToMargins(clone, layout);
+    // The very last geometry step: reorders the subpaths inside each <path>
+    // (one per layer, per block per layer in Layout), so it has to see the
+    // pieces the trim just cut.
+    if ($('sortPaths').checked) travelMm = sortCloneForPlot(clone);
     out = clone;
   }
   const meta = document.createComment(' Penumbra plot · ' + modelName + ' · ' +
@@ -222,6 +239,7 @@ function exportSvg(){
 
   downloadFile(modelName.replace(/\.(stl|obj)$/i, '') + (isLayout ? '-layout.svg' : '-plot.svg'),
     '<?xml version="1.0" encoding="UTF-8"?>\n' + out.outerHTML, 'image/svg+xml');
+  if (travelMm !== null) $('statusL').textContent = 'exported SVG · pen-up travel ' + (travelMm/1000).toFixed(2) + ' m';
 }
 export function initExport(){
   $('exportBtn').addEventListener('click', exportSvg);

@@ -118,6 +118,7 @@ export const SETTINGS = [
   { id:'marginLeftMm',   kind:'number', onRestore: syncMarginMode },
   { id:'marginRightMm',  kind:'number', onRestore: syncMarginMode },
   { id:'trimToMargins',  kind:'checkbox' },
+  { id:'sortPaths',      kind:'checkbox' },
   { id:'pageColor',      kind:'color', onRestore: applyPageColor },
   { id:'gridGuideEnabled', kind:'checkbox' },
   { id:'gridGuideX', kind:'number' },

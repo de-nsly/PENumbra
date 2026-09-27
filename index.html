@@ -289,6 +289,9 @@
         <label class="chk chk-gap" title="On export, clip every path to the margins: a path fully outside is dropped, a path crossing a margin is cut at it, a path fully inside is untouched. Applies to both the Live preview and the Layout export. Nothing is trimmed while generating or arranging — only the exported file — but the area outside the margins is masked out on screen so you can see what will survive.">
           <input type="checkbox" id="trimToMargins" checked>
           Trim SVG export to margins</label>
+        <label class="chk" title="On export, reorder the strokes inside each exported path (each layer — each block's layer in Layout — or each pen with &quot;Export one path per pen&quot;) so the pen travels to the nearest stroke next, flipping a stroke's direction where that is shorter. Runs after the margin trim. Nothing is added, removed or joined, and the screen is unchanged.">
+          <input type="checkbox" id="sortPaths" checked>
+          Sort paths to minimise pen travel</label>
       </div>
 
       <h2>Guide Grid</h2>

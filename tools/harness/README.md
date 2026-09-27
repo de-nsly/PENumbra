@@ -64,6 +64,10 @@ node tools/harness/contour-audit.mjs scene.pen [--hidden] [--png out.png]
 # find ink the plotter draws twice
 node tools/harness/double-ink.mjs scene.pen [--views] [--layer sh] [--set k=v]
 
+# the export's plot-order sort: exact against a brute-force greedy, plus timing
+# and pen-up travel (optionally over every path in a real exported SVG)
+node tools/harness/sort-bench.mjs [--svg export.svg]
+
 # does a change delete ink nothing else redraws? (exact, per view)
 node tools/harness/sweep.mjs scene.pen --compare --base contourCoincidentDedup=false
 
@@ -105,6 +109,7 @@ app's built-in demo mesh as an independent second scene.
 | `contour-audit.mjs` | Contour-specific diagnostics (see below). |
 | `double-ink.mjs` | finds overlapping near-coincident ink within a layer. |
 | `sweep.mjs` | multi-view golden-output fingerprint + diff, and `--compare`. |
+| `sort-bench.mjs` | checks and times `sortSubpathsForPlot` (`path-model.js`), the export's "Sort paths to minimise pen travel". Imports only that module. |
 | `verify-golden.mjs` | one-command check of every committed golden (see above). |
 | `golden/` | the committed fingerprints and combined-SVG hashes. |
 | `vendor/three.min.js` | three.js r128, byte-identical to the CDN file `index.html` loads. |
