@@ -55,8 +55,8 @@ function hatchNoise2D(x, y){
   const nx0 = n00 + (n10-n00)*sx, nx1 = n01 + (n11-n01)*sx;
   return nx0 + (nx1-nx0)*sy;
 }
-// Subdivides each segment (spacing controls how finely — a short fragment
-// naturally gets fewer subdivisions than a long one) and displaces each
+// Subdivides each segment (spacing / resolution controls how finely — a short
+// fragment naturally gets fewer subdivisions than a long one) and displaces each
 // interior point perpendicular to the segment by noise mapped to
 // [-amp/2, amp/2], so wobble is symmetric around the original line rather
 // than always pushing one direction. sharedSeed (when set) makes every
@@ -138,11 +138,14 @@ function applyHatchGaps(polylines, minLenPx, maxGapPx){
 // The Wobble and Gaps stack entries of one layer as local-px parameters —
 // read the same way for the hatch layers and the Circles layer in
 // renderResult. Noise seeds are drawn only when "Same noise field per layer"
-// is on.
+// is on. stepPx is the vertex spacing: Spacing divided by Resolution, while
+// the noise keeps its scale from Spacing alone.
 function readWobbleParams(entry, mmToPx){
   const isShared = !!entry.shared;
+  const spacingPx = (+entry.spacing || 1) * mmToPx;
   return {
-    spacingPx: (+entry.spacing || 1) * mmToPx,
+    spacingPx,
+    stepPx: spacingPx / (+entry.resolution || 1),
     ampPx: (+entry.amp || 0) * mmToPx,
     variationAmount: +entry.variation || 0,
     envScalePx: (+entry.varScale || 10) * mmToPx,
@@ -156,16 +159,16 @@ function readGapParams(entry, mmToPx){
     maxGapPx: (+entry.max || 2) * mmToPx,
   };
 }
-function applyHatchWobble(segs, spacingPx, ampPx, sharedSeed, variationAmount, envScalePx, sharedEnvSeed){
+function applyHatchWobble(segs, spacingPx, stepPx, ampPx, sharedSeed, variationAmount, envScalePx, sharedEnvSeed){
   const out = [];
-  const freq = 1 / Math.max(1e-6, spacingPx*3);   // noise "grid cell" spans ~3 subdivision points
+  const freq = 1 / Math.max(1e-6, spacingPx*3);   // noise "grid cell" spans ~3 spacings, i.e. ~3×resolution subdivision points
   const envFreq = 1 / Math.max(1e-6, envScalePx); // one envelope cycle spans envScalePx mm
   for (let i=0; i<segs.length; i+=4){
     const x0=segs[i], y0=segs[i+1], x1=segs[i+2], y1=segs[i+3];
     const dx=x1-x0, dy=y1-y0, len=Math.hypot(dx,dy);
     if (ampPx<=0 || spacingPx<=0 || len<1e-6){ out.push([x0,y0,x1,y1]); continue; }
     const ux=dx/len, uy=dy/len, nx=-uy, ny=ux;
-    const nSub = Math.max(1, Math.round(len/spacingPx));
+    const nSub = Math.max(1, Math.round(len/stepPx));
     const offX = sharedSeed ? sharedSeed[0] : Math.random()*10000;
     const offY = sharedSeed ? sharedSeed[1] : Math.random()*10000;
     // Separate offset for the envelope noise (a different random patch of
@@ -188,12 +191,12 @@ function applyHatchWobble(segs, spacingPx, ampPx, sharedSeed, variationAmount, e
   }
   return out;
 }
-function applyHatchRegularWobble(polylines, familyAngleDeg, amplitudePx, wavelengthPx){
+function applyHatchRegularWobble(polylines, familyAngleDeg, amplitudePx, wavelengthPx, resolution){
   if (amplitudePx <= 0 || wavelengthPx <= 0) return polylines;
   const rad = familyAngleDeg * Math.PI/180;
   const dirX = Math.cos(rad), dirY = Math.sin(rad);   // family's shared along-line axis
   const nx = -dirY, ny = dirX;                         // perpendicular — same displacement direction as noise wobble
-  const targetSpacing = wavelengthPx / 12;              // ~12 samples per wave, so the curve reads smoothly
+  const targetSpacing = wavelengthPx / (12*resolution); // ~12 samples per wave at ×1, so the curve reads smoothly
   const out = [];
   for (const poly of polylines){
     const nPts = poly.length/2;
@@ -394,7 +397,7 @@ function applyCircleSpacingJitter(pieces, sMin, sMax){
 // distance along a straight segment. Returns plain polylines (not
 // pieces), matching applyHatchWobble's own output shape, since gaps
 // (the next stage) only needs the point data.
-function applyCircleWobble(pieces, spacingPx, ampPx, sharedSeed, variationAmount, envScalePx, sharedEnvSeed){
+function applyCircleWobble(pieces, spacingPx, stepPx, ampPx, sharedSeed, variationAmount, envScalePx, sharedEnvSeed){
   const out = [];
   const freq = 1 / Math.max(1e-6, spacingPx*3);
   const envFreq = 1 / Math.max(1e-6, envScalePx);
@@ -402,7 +405,7 @@ function applyCircleWobble(pieces, spacingPx, ampPx, sharedSeed, variationAmount
     const { cx, cy, radius, u0, u1 } = piece;
     const arcLen = (u1-u0)*2*Math.PI*radius;
     if (ampPx<=0 || spacingPx<=0 || arcLen<1e-6){ out.push(piece.poly); continue; }
-    const nSub = Math.max(1, Math.round(arcLen/spacingPx));
+    const nSub = Math.max(1, Math.round(arcLen/stepPx));
     const offX = sharedSeed ? sharedSeed[0] : Math.random()*10000;
     const offY = sharedSeed ? sharedSeed[1] : Math.random()*10000;
     const envOffX = sharedEnvSeed ? sharedEnvSeed[0] : Math.random()*10000;
@@ -601,7 +604,7 @@ function applyPathOvershootUndershoot(paths, oMin, oMax){
    and equally scaled, the part of the offset across any line has the same
    spread as the hatch wobble's sideways push, so `amp` means the same on
    both. Every original vertex is kept (corners stay sharp) and each segment
-   is subdivided at the hatch wobble's rule, round(len/spacing).
+   is subdivided at the hatch wobble's rule, round(len/(spacing/resolution)).
    Seeds: `shared` → one set for the whole layer, drawn once per render;
    otherwise a set per path, so every path wobbles on its own. */
 function wobbleSeeds(){
@@ -611,6 +614,7 @@ function wobbleSeeds(){
 }
 function applyPathWobble(paths, entry, mmToPx){
   const spacingPx = (+entry.spacing || 1) * mmToPx;
+  const stepPx = spacingPx / (+entry.resolution || 1);
   const ampPx = (+entry.amp || 0) * mmToPx;
   const variation = +entry.variation || 0;
   const envScalePx = (+entry.varScale || 10) * mmToPx;
@@ -632,7 +636,7 @@ function applyPathWobble(paths, entry, mmToPx){
     const res = [];
     for (let i = 0; i < nSegs; i++){
       const a = pts[i], b = pts[(i+1) % n];
-      const nSub = Math.max(1, Math.round(Math.hypot(b[0]-a[0], b[1]-a[1]) / spacingPx));
+      const nSub = Math.max(1, Math.round(Math.hypot(b[0]-a[0], b[1]-a[1]) / stepPx));
       for (let k = 0; k < nSub; k++){
         const t = k / nSub;
         res.push(move(a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t));
@@ -771,19 +775,19 @@ const TEXTURE_IMPL = {
     segments: (st, f, ctx) => {
       const wb = readWobbleParams(f, ctx.mmToPx);
       return { rep: 'polylines', closed: null,
-        polylines: applyHatchWobble(st.segs, wb.spacingPx, wb.ampPx, wb.sharedSeed, wb.variationAmount, wb.envScalePx, wb.sharedEnvSeed) };
+        polylines: applyHatchWobble(st.segs, wb.spacingPx, wb.stepPx, wb.ampPx, wb.sharedSeed, wb.variationAmount, wb.envScalePx, wb.sharedEnvSeed) };
     },
     arcs: (st, f, ctx) => {
       const wb = readWobbleParams(f, ctx.mmToPx);
       return { rep: 'polylines', closed: null,
-        polylines: applyCircleWobble(st.pieces, wb.spacingPx, wb.ampPx, wb.sharedSeed, wb.variationAmount, wb.envScalePx, wb.sharedEnvSeed) };
+        polylines: applyCircleWobble(st.pieces, wb.spacingPx, wb.stepPx, wb.ampPx, wb.sharedSeed, wb.variationAmount, wb.envScalePx, wb.sharedEnvSeed) };
     },
     // Edge paths stay paths: the displacement field keeps closed ones closed.
     paths: (st, f, ctx) => ({ rep: 'paths', paths: applyPathWobble(st.paths, f, ctx.mmToPx) }),
   },
   regularWobble: {
     polylines: (st, f, ctx) => ({ rep: 'polylines', closed: st.closed,
-      polylines: applyHatchRegularWobble(st.polylines, ctx.familyAngleDeg, (+f.amp || 0) * ctx.mmToPx, (+f.wavelength || 5) * ctx.mmToPx) }),
+      polylines: applyHatchRegularWobble(st.polylines, ctx.familyAngleDeg, (+f.amp || 0) * ctx.mmToPx, (+f.wavelength || 5) * ctx.mmToPx, +f.resolution || 1) }),
   },
   gaps: {
     arcs: (st, f, ctx) => {

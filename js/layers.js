@@ -238,10 +238,15 @@ export const TEXTURE_FILTERS = {
     { key:'amp',       label:'Amplitude',  min:0,   max:10, step:0.1, def:0.5, unit:'mm' },
     { key:'variation', label:'Variation',  min:0,   max:1,  step:0.1, def:0,   unit:'' },
     { key:'varScale',  label:'Var. scale', min:1,   max:50, step:0.5, def:10,  unit:'mm' },
+    // Vertices per Spacing, without changing the noise's own scale — ×1 is
+    // one vertex per Spacing.
+    { key:'resolution', label:'Resolution', min:1,  max:4,  step:1,   def:1,   unit:'×', decimals:0 },
   ]},
   regularWobble: { name:'Regular wobble', geometry:['lines'], params:[
     { key:'amp',        label:'Amplitude',  min:0,   max:10, step:0.1, def:0.5, unit:'mm' },
     { key:'wavelength', label:'Wavelength', min:0.5, max:50, step:0.5, def:5,   unit:'mm' },
+    // ×1 is 12 vertices per wavelength.
+    { key:'resolution', label:'Resolution', min:1,   max:4,  step:1,   def:1,   unit:'×', decimals:0 },
   ]},
   gaps: { name:'Gaps', geometry:['lines','arcs','paths'], params:[
     { key:'spacing', label:'Avg. spacing', min:1,   max:100, step:0.5, def:30, unit:'mm' },
