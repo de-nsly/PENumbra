@@ -266,6 +266,9 @@ body.blocksPanelOpen #reset2dBtn{transform:translate(calc(12px + var(--blocks-fl
   background:color-mix(in srgb, var(--panel3), transparent 25%)}
 #camFloat,#rotateFloat,#viewsFloat,#genExportFloat,#addToLayoutFloat{width:224px}
 #blocksFloat{width:var(--blocks-float-w)}
+/* In Layout, the Generate/Export float sits directly above the Layers panel,
+   so it takes that panel's width rather than the 224px of Live preview. */
+body.layoutMode #genExportFloat{width:var(--blocks-float-w)}
 /* camFloat/rotateFloat labels are all 1-3 characters (FOV, X, Y, Z) — a much
    narrower label column than a settings-style row needs (room for something
    like "Orientation") hands the freed width straight to the slider track,
