@@ -10,7 +10,8 @@
      its own spacing (the range the version-1 migration relies on), Circles
      at the page centre, and a second Circles layer off-centre with its own
      spacing, so two circles passes solve in one generate; then one Hatch
-     and one Circles layer with Tone: uniform.
+     and one Circles layer with Tone: uniform; then two Isolines layers
+     (the default Y axis with lighting; X, uniform, with an offset).
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),
@@ -31,6 +32,10 @@ export function fixtureFillLayers(){
     // Tone: uniform (plan §3.3) — the whole visible surface at Min spacing.
     newFillLayer('hatch',   'f3', { on: true, tone: 'uniform', angleDeg: 100, minSpacing: 2 }),
     newFillLayer('circles', 'f4', { on: true, tone: 'uniform', centerX: -50, centerY: 60, minSpacing: 2.5 }),
+    // Isolines (plan §6): the default axis with lighting, and another axis,
+    // uniform, with the levels moved by an offset.
+    newFillLayer('isolines', 'f5', { on: true }),
+    newFillLayer('isolines', 'f6', { on: true, tone: 'uniform', axis: 'x', offset: 0.5, minSpacing: 2 }),
   ];
 }
 export const FIXTURE_FILL_IDS = fixtureFillLayers().map(L => L.id);

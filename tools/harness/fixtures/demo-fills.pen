@@ -220,6 +220,34 @@
    "threshold": 0.92,
    "centerX": -50,
    "centerY": 60
+  },
+  {
+   "id": "f5",
+   "type": "isolines",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "lighting",
+   "axis": "y",
+   "offset": 0,
+   "minSpacing": 1,
+   "maxSpacing": 4,
+   "threshold": 0.92
+  },
+  {
+   "id": "f6",
+   "type": "isolines",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "uniform",
+   "axis": "x",
+   "offset": 0.5,
+   "minSpacing": 2,
+   "maxSpacing": 4,
+   "threshold": 0.92
   }
  ]
 }
