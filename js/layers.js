@@ -92,6 +92,14 @@
      cr        the first Circles layer
      f1 f2 …   every fill layer added since (nextFillId; never reused
                within a session) */
+/* Every fill type's Tone (docs/shading-types-plan.md §3.3): `lighting`
+   shades by brightness and shadow as always; `uniform` fills the whole
+   visible model surface at Min spacing, ignoring lighting, cast shadow and
+   "Below" — so the settings only lighting reads are hidden while uniform
+   (LIT_ONLY). The ground shadow fill is unaffected either way. */
+const TONE_SETTING = { key:'tone', label:'Tone', kind:'select', def:'lighting',
+  options:[{ value:'lighting', label:'Lighting' }, { value:'uniform', label:'Uniform' }] };
+const LIT_ONLY = { key:'tone', values:['lighting'] };
 export const LAYER_TYPES = {
   so: { kind:'edge', name:'Silhouette',            chain:'silhouette', geometry:'paths', host:'edgeRowsSil' },
   iv: { kind:'edge', name:'Silhouette individual', chain:'silhouette', geometry:'paths', host:'edgeRowsSil', listName:'Silhouette ind.' },
@@ -111,15 +119,17 @@ export const LAYER_TYPES = {
     // before per-layer angles had an effective angle of up to 270 (the
     // global angle plus a 90° offset), and keeping the range this wide is
     // what lets them migrate to exactly the lines they drew before.
+    TONE_SETTING,
     { key:'angleDeg',   label:'Angle',       min:0,   max:360, step:1,    def:45,   unit:'°',  decimals:0 },
     { key:'minSpacing', label:'Min spacing', min:0.1, max:5,   step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
-    { key:'maxSpacing', label:'Max spacing', min:1,   max:20,  step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS' },
-    { key:'threshold',  label:'Below',       min:0.01, max:1,  step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr' },
+    { key:'maxSpacing', label:'Max spacing', min:1,   max:20,  step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    { key:'threshold',  label:'Below',       min:0.01, max:1,  step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
   ]},
   circles: { kind:'fill', name:'Circles', geometry:'arcs', host:'fillRows', pen:'p5', thrFallback:0.92, settings:[
+    TONE_SETTING,
     { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
-    { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS' },
-    { key:'threshold',  label:'Below',       min:0.01, max:1, step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr' },
+    { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    { key:'threshold',  label:'Below',       min:0.01, max:1, step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
     { key:'centerX',    label:'Center X',    paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
     { key:'centerY',    label:'Center Y',    paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
   ]},

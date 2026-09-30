@@ -167,8 +167,8 @@ function clearStale(){
 
 /* The worker's fill passes: one descriptor per enabled fill layer, in layer
    order (the hatch cap is shared across hatch passes, so order matters).
-     hatch   { id, type, angleDeg, minS, maxS, thr }
-     circles { id, type, minS, maxS, thr, centerX, centerY }   (centre in worker px)
+     hatch   { id, type, tone, angleDeg, minS, maxS, thr }
+     circles { id, type, tone, minS, maxS, thr, centerX, centerY }   (centre in worker px)
    Built from the type's settings schema (layers.js), one field per setting,
    in schema order: its `pass` name or its own key. Every value is the
    layer's own; nothing is shared between passes except the segment cap.

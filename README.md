@@ -128,7 +128,7 @@ Five tabs, switched with the icon toggle at the top:
 
 | Tab | Contents |
 |---|---|
-| **Lines** | The layer list (on/off, pen and dash per layer), Contour cleanup, crease angle, and all the shadow controls — including the light direction and the hatch cap |
+| **Lines** | The layer list (on/off, pen and dash per layer), Contour cleanup, crease angle, and all the shadow controls — including the light direction and the fill cap |
 | **Pen library** | The pens (name, colour, width), the export mode, and the dash-pattern editor |
 | **Texture** | Each fill layer's texture stack: the line-texture effects (trim, overshoot, jitter, wobble, gaps) |
 | **Page** | Paper size, orientation, page colour, margins, guide grid |
@@ -233,7 +233,7 @@ tab, Shadows section) or by dragging the light gizmo in the 3D viewport.
 | **Circles below** | threshold for the concentric-circle fill |
 
 Other hatching controls: **Hatch angle**, **min / max spacing** (spacing scales with darkness between
-these), and **Hatch cap** (a safety limit on total hatch segments per generate).
+these), and **Fill cap** (a safety limit on the fill layers' output per generate).
 
 **Shadow options** (Lines tab):
 

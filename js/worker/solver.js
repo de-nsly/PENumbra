@@ -54,7 +54,7 @@ const EPS_STRADDLE_PX = 0.003;
 // genuinely in front — which is correct occlusion, not self-occlusion. The
 // fp floor plus EPS_SLOPE_FAR absorb the numerical noise. (The old guard was
 // a legacy of splitting boundaries at g=eps.)
-const HATCH_CAP_DEFAULT = 320000;  // fallback default — see the Hatch cap slider for the user-facing control
+const HATCH_CAP_DEFAULT = 320000;  // fallback default — see the Fill cap slider (id hatchCap) for the user-facing control
 
 function post(msg, transfer){ if (typeof self !== 'undefined' && self.postMessage) self.postMessage(msg, transfer || []); }
 
@@ -179,9 +179,10 @@ function generate(cam, S, shadingBuffer){
   const SHADOW_ONLY_THR = 0.01;
   const castOnly = !!(S.shadow && S.shadow.on) && !S.hatch.softShadowsOn;
   // Fill passes — one descriptor per enabled fill layer, in layer order (see
-  // fillPasses in js/panel-controls.js): hatch {id, type, angleDeg, thr,
-  // minS, maxS}, circles {id, type, thr, minS, maxS, centerX, centerY}.
-  // Every setting is the layer's own; groups, hatchCarrier and
+  // fillPasses in js/panel-controls.js): hatch {id, type, tone, angleDeg,
+  // minS, maxS, thr}, circles {id, type, tone, minS, maxS, thr, centerX,
+  // centerY}. A missing tone (a settings blob from before it) reads as
+  // 'lighting'. Every setting is the layer's own; groups, hatchCarrier and
   // circlePatternSegs in the result are keyed by these ids.
   const fillPasses = Array.isArray(S.passes) ? S.passes : legacyFillPasses(S);
   const hatchPasses = fillPasses.filter(p => p.type === 'hatch');
@@ -2195,7 +2196,14 @@ function generate(cam, S, shadingBuffer){
       for (const piece of buildPatternSegsFromTest(groundTest, cx5, cy5, minS, groundCorners)) segs.push(piece);
     }
 
-    if ((S.shadow && S.shadow.on) || circlesThr > 0){
+    // Tone uniform: every ring wherever a visible face is — no brightness,
+    // no cast shadow, no threshold, nothing for Invert shadows to flip, no
+    // shading buffer needed. The ground ring set above is unaffected.
+    const uniform = circlesPass.tone === 'uniform';
+    if (uniform){
+      const surfaceTest = (px, py) => pickVisibleFace(px, py) !== null;
+      for (const piece of buildPatternSegsFromTest(surfaceTest, cx5, cy5, minS, [[0,0],[W,0],[0,H],[W,H]])) segs.push(piece);
+    } else if ((S.shadow && S.shadow.on) || circlesThr > 0){
       const invertShadows = !!S.invertShadows;
       const castTest = (px, py, r) => {
         const hit = modelProbe(px, py);
@@ -2265,7 +2273,7 @@ function generate(cam, S, shadingBuffer){
     // the top of the pass loop below and read by the carrier walk and by the
     // closures defined here, which all run inside that loop.
     let minS = 1, maxS = 1.5;
-    // user-configurable (see the Hatch cap slider) — higher allows denser
+    // user-configurable (see the Fill cap slider, id hatchCap) — higher allows denser
     // hatching before it gets cut off, at the cost of a slower solve; shadows
     // the module-level default, which stays as the fallback for stale/older
     // saved settings blobs that arrive without it
@@ -2445,8 +2453,9 @@ function generate(cam, S, shadingBuffer){
     };
     // In the order the settings list them: hatchTotal/capped are shared
     // across passes, so order decides which pass the cap cuts short.
+    // uniform: the layer's Tone is uniform (see the face loop below).
     const passes = hatchPasses.map(p => ({ key: p.id, ang: p.angleDeg, thr: castOnly ? SHADOW_ONLY_THR : p.thr,
-      minS: p.minS, maxS: p.maxS }));
+      minS: p.minS, maxS: p.maxS, uniform: p.tone === 'uniform' }));
     // global screen bbox of projected verts (keeps hatch families aligned across faces)
     let gx0=1/0,gy0=1/0,gx1=-1/0,gy1=-1/0, any=false;
     for (let i=0;i<nv;i++) if (ok[i]){
@@ -2555,7 +2564,17 @@ function generate(cam, S, shadingBuffer){
         if (!front[f]) continue;
         const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
         if (!ok[a]||!ok[b]||!ok[c]) continue;                    // skip near-clipped faces for hatch
-        if (smoothH){
+        if (pass.uniform){
+          // ================= Tone: uniform =================
+          // Every carrier at Min spacing across every camera-visible piece
+          // of the model surface — no brightness, no cast shadow, no
+          // threshold, so nothing for Invert shadows to flip here either,
+          // and no shading buffer needed. The ground shadow block below
+          // runs as for any layer.
+          forEachCarrierOnFace(f, fam, null, (k, ivs, ta, tb, hx0,hy0,hx1,hy1, ua, ub) => {
+            ivs.push(ta+(tb-ta)*ua, ta+(tb-ta)*ub);
+          });
+        } else if (smoothH){
           // ================= Smooth Shading: buffer-driven =================
           if (!useShadingBuf) continue;   // no captured buffer this generate — warned once already, above
           // The buffer's own brightness already IS max(0,N·L)*shadowFactor
