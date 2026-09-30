@@ -35,6 +35,7 @@ browser.
 - [Limitations & tips](#limitations--tips)
 - [Tech & architecture](#tech--architecture)
 - [Contributing](#contributing)
+- [References & acknowledgements](#references--acknowledgements)
 - [License](#license)
 
 ---
@@ -462,6 +463,30 @@ node tools/harness/verify-golden.mjs
 ```
 
 See `tools/harness/README.md` for the per-view sweep, contour audit and double-ink tools.
+
+---
+
+## References & acknowledgements
+
+**Used by the app**
+
+| | licence |
+|---|---|
+| [three.js](https://threejs.org/) r128 — the 3D viewport | MIT |
+| [Space Grotesk](https://fonts.google.com/specimen/Space+Grotesk) and [IBM Plex Mono](https://fonts.google.com/specimen/IBM+Plex+Mono), via Google Fonts | SIL Open Font License 1.1 |
+
+**Design references for the shading types in development** (see `docs/shading-types-plan.md`). These
+informed the design; no code from them is included in PENumbra.
+
+| | licence |
+|---|---|
+| [evenlyspacedstreamlines](https://github.com/jacquemv/evenlyspacedstreamlines) — evenly spaced streamlines on triangulated surfaces | MIT, © 2023 Vincent Jacquemet |
+| [Krbn](https://github.com/vpalos/Krbn) — curvature-following hatching for pencil-style SVG rendering | MIT, © 2026 Krbn contributors |
+| [blender-screen-space-hatch-lines](https://github.com/a-johanson/blender-screen-space-hatch-lines) — screen-space hatch lines, stippling and scribbles | MIT, © 2025 Ane Johanson |
+| B. Jobard, W. Lefer, *Creating Evenly-Spaced Streamlines of Arbitrary Density*, Visualization in Scientific Computing, 1997 | paper |
+| R. Bridson, *Fast Poisson Disk Sampling in Arbitrary Dimensions*, SIGGRAPH sketches, 2007 | paper |
+| S. Rusinkiewicz, *Estimating Curvatures and Their Derivatives on Triangle Meshes*, 3DPVT, 2004 | paper |
+| A. Hertzmann, D. Zorin, *Illustrating Smooth Surfaces*, SIGGRAPH, 2000 | paper |
 
 ---
 
