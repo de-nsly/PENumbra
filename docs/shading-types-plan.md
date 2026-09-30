@@ -238,6 +238,24 @@ the status line reports it the way it reports "hatch capped" today.
 
 ## 4. Golden coverage — do this first
 
+**DONE 2026-09-30**, as specified. Built: `js/fill-emit.js` (`appendArcLayerD`, the Circles
+emission moved verbatim out of `renderResult`), `C` flattening and the shared `pathDLength` /
+`coverageCells` in `tools/harness/svg.mjs`, `fixture-defs.mjs` + `make-fixtures.mjs` writing
+`fixtures/curves.pen` and `fixtures/demo-fills.pen`, `fill-matrix.mjs`, Curves in `sweep.mjs` for a
+model with curves, and `verify-golden.mjs` driven by a scene table with a `--capture-missing` flag
+that never overwrites an existing golden. New goldens: `curves.json` (28 views × 9 layers),
+`fills-demo-fills.json` and `fills-arches.json` (6 configurations × 4 views × 5 fill layers each), and
+the curves combined hash. Verified:
+- every pre-existing golden identical throughout;
+- the old inline Circles emission against `appendArcLayerD` on both scenes, stats included, with no
+  stack, trim, wobble (plain and shared) and gaps + overshoot (`Math.random` pinned): identical;
+- two independent fill-matrix runs: 144/144 pairs identical;
+- a mutation test: nudging the circles centre 0.01 px changed exactly `cr`/`f2` (22 of 24 pairs
+  each), and doubling the curve surface tolerance changed exactly `kv`/`kh` (25 of 28 views);
+- the full `verify-golden` takes about a minute.
+
+The spec as written before the work:
+
 **Current coverage, measured 2026-09-30:**
 
 | layer | covered today? |

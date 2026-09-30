@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /* ================================================================
    tools/harness/sweep.mjs — golden-output regression sweep
-   Solves one scene from many camera angles with every line layer on,
+   Solves one scene from many camera angles with every line layer on
+   (the seven mesh-edge layers, plus Curves when the model has curves),
    and writes a fingerprint of the RESULT (per view, per layer: the
    emitted path data's hash, its segment count, and its total drawn
    length in solver px). Capture one before a change and one after,
@@ -143,8 +144,10 @@ for (const th of [17, 63, 128, 214, 305])
   for (const ph of [38, 72, 115])
     views.push({ name: 'gen' + th + '_' + ph, theta: th*D, phi: ph*D, pole: 0, ortho: th < 200 });
 
-const LAYERS = ['so','iv','ih','sv','sh','cv','ch'];
 const app = await openScene(pen, { viewport: vp });
+// The Curves layers join when the model has curves (the curves.pen fixture);
+// for any other model they would only record empty paths.
+const LAYERS = ['so','iv','ih','sv','sh','cv','ch', ...(app.loaded.stats.curveSegs ? ['kv','kh'] : [])];
 app.setLayers(Object.fromEntries(LAYERS.map(k => [k, true])));
 views.unshift({ name: 'scene', theta: app.orbit.theta, phi: app.orbit.phi,
                 pole: app.orbit.exactPole, ortho: app.scene.camera.ortho });

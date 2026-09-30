@@ -1,0 +1,193 @@
+{
+ "penumbraScene": 2,
+ "appVersion": "harness-fixture",
+ "model": {
+  "demo": true
+ },
+ "camera": {
+  "theta": 0.7,
+  "phi": 1.12,
+  "radius": 5,
+  "exactPole": 0,
+  "target": [
+   0,
+   0,
+   0
+  ],
+  "ortho": false
+ },
+ "settings": {
+  "fovDeg": "40",
+  "camShiftX": "0",
+  "camShiftY": "0",
+  "rotX": "0",
+  "rotY": "0",
+  "rotZ": "0",
+  "lightAz": "35",
+  "lightEl": "42",
+  "hatchAng": "45",
+  "hatchMin": "1",
+  "hatchMax": "7",
+  "hatchCap": "4",
+  "hatchThr": "0.92",
+  "crossThr": "0.45",
+  "deepThr": "0.18",
+  "texCirclesThr": "0.92",
+  "texGroundPatternCenterX": "0",
+  "texGroundPatternCenterY": "0",
+  "watertight": true,
+  "dedupOffMult": "1",
+  "dedupGapMult": "1",
+  "contourCleanup": "0.025",
+  "contourMaxHops": "3",
+  "creaseDeg": "1",
+  "softShadows": false,
+  "invertShadows": false,
+  "castShadows": true,
+  "groundShadow": false,
+  "shadowBudget": "1",
+  "groundOff": "0",
+  "smoothShading": false,
+  "smoothAngleDeg": "30",
+  "paperSize": "A3",
+  "orient": "portrait",
+  "marginMm": "5",
+  "marginIndependent": false
+ },
+ "layers": [
+  {
+   "id": "so",
+   "type": "so",
+   "on": false,
+   "pen": "p1",
+   "dash": "solid",
+   "texture": []
+  },
+  {
+   "id": "iv",
+   "type": "iv",
+   "on": false,
+   "pen": "p2",
+   "dash": "solid",
+   "texture": []
+  },
+  {
+   "id": "ih",
+   "type": "ih",
+   "on": false,
+   "pen": "p4",
+   "dash": "D1",
+   "texture": []
+  },
+  {
+   "id": "sv",
+   "type": "sv",
+   "on": false,
+   "pen": "p2",
+   "dash": "solid",
+   "texture": []
+  },
+  {
+   "id": "sh",
+   "type": "sh",
+   "on": false,
+   "pen": "p4",
+   "dash": "D1",
+   "texture": []
+  },
+  {
+   "id": "cv",
+   "type": "cv",
+   "on": false,
+   "pen": "p3",
+   "dash": "solid",
+   "texture": []
+  },
+  {
+   "id": "ch",
+   "type": "ch",
+   "on": false,
+   "pen": "p4",
+   "dash": "D1",
+   "texture": []
+  },
+  {
+   "id": "kv",
+   "type": "kv",
+   "on": false,
+   "pen": "p3",
+   "dash": "solid",
+   "texture": []
+  },
+  {
+   "id": "kh",
+   "type": "kh",
+   "on": false,
+   "pen": "p4",
+   "dash": "D1",
+   "texture": []
+  },
+  {
+   "id": "h1",
+   "type": "hatch",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "angleDeg": 45,
+   "minSpacing": 1,
+   "maxSpacing": 7,
+   "threshold": 0.92
+  },
+  {
+   "id": "h2",
+   "type": "hatch",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "angleDeg": 135,
+   "minSpacing": 1,
+   "maxSpacing": 7,
+   "threshold": 0.45
+  },
+  {
+   "id": "f1",
+   "type": "hatch",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "angleDeg": 217,
+   "minSpacing": 0.6,
+   "maxSpacing": 5,
+   "threshold": 0.7
+  },
+  {
+   "id": "cr",
+   "type": "circles",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "minSpacing": 1,
+   "maxSpacing": 7,
+   "threshold": 0.92,
+   "centerX": 0,
+   "centerY": 0
+  },
+  {
+   "id": "f2",
+   "type": "circles",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "minSpacing": 1.5,
+   "maxSpacing": 9,
+   "threshold": 0.6,
+   "centerX": 40,
+   "centerY": -30
+  }
+ ]
+}

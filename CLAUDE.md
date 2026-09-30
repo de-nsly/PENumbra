@@ -28,7 +28,7 @@ worker's `generate()` was left whole, and three of Phase 7's five items were mea
 
 **New fill types (branch `new-shading-types`):** Contours, Flow, Stipple, Halftone and Scribble are
 planned in `docs/shading-types-plan.md` — read it before touching fill layers. Its §4 (golden coverage
-for every layer: Curves, Circles, a shading matrix) comes before any fill-layer code.
+for every layer: Curves, Circles, a shading matrix) is done; Phase 0 (§5) is next.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
@@ -43,9 +43,11 @@ There is no lint or build step. Two checks:
    ```
    node tools/harness/verify-golden.mjs
    ```
-   must end with `RESULT: all golden outputs identical`. It covers the built-in demo mesh and
-   `pen_files/arches.pen` (a local file, not in the repo; the run skips it when absent). Any refactor
-   that is meant to be output-neutral must pass this. `tools/harness/README.md` documents the other
+   must end with `RESULT: all golden outputs identical`. It covers every layer the app draws (edges,
+   Curves, Hatch, Circles — the fill layers under six shadow configurations) on the built-in demo
+   mesh, the committed fixtures in `tools/harness/fixtures/`, and `pen_files/arches.pen` (a local
+   file, not in the repo; the run skips it when absent). Any refactor that is meant to be
+   output-neutral must pass this. `tools/harness/README.md` documents the other
    tools (per-view sweeps, contour audit, double-ink search) and how to re-capture goldens after an
    intended output change.
 2. **Browser**: open `index.html` served over HTTP and exercise the UI (load a model via drag-drop or the

@@ -23,7 +23,9 @@ three browser exports (full plot, hidden Contour, Silhouette) **segment for
 segment**.
 
 `pen_files/` is a local, untracked folder for the `.pen` scenes referenced
-below; only fingerprints derived from them are committed.
+below; only fingerprints derived from them are committed. `fixtures/` holds
+the harness's own committed scenes (below), so the goldens never depend on
+`pen_files/` alone.
 
 ## Golden check (run this after any change meant to be output-neutral)
 
@@ -31,19 +33,53 @@ below; only fingerprints derived from them are committed.
 node tools/harness/verify-golden.mjs
 ```
 
-Re-runs the sweep for the built-in demo mesh and `pen_files/arches.pen`
-(skipped if absent) and diffs against `golden/demo.json` / `golden/arches.json`,
-then rebuilds one all-layers combined SVG per scene and compares its SHA-256
-against `golden/combined-sha256.txt`. Must end with
-`RESULT: all golden outputs identical`.
+Must end with `RESULT: all golden outputs identical` (about a minute). Every
+layer the app draws is covered, except the two things in the last section:
 
-After an INTENDED output change, re-capture:
+| scene | sweep (28 views) | combined SVG hash | fill matrix |
+|---|---|---|---|
+| `demo` (built-in) | 7 edge layers | edges + `h1 h2 h3` | — |
+| `pen_files/arches.pen` (skipped if absent) | 7 edge layers | edges + `h1 h2 h3` | fixture fill layers injected |
+| `fixtures/curves.pen` | 7 edge layers + Curves `kv kh` | edges + `kv kh` | — |
+| `fixtures/demo-fills.pen` | — | — | its own fill layers |
+
+- **sweep** — `sweep.mjs`, golden `golden/<scene>.json`.
+- **combined** — one SVG at the scene's own camera and settings, by
+  SHA-256, in `golden/combined-sha256.txt`.
+- **fill matrix** — `fill-matrix.mjs`, golden `golden/fills-<scene>.json`:
+  every enabled fill layer (three Hatch, two Circles — `fixture-defs.mjs`)
+  under six shadow configurations (Soft / Soft+Cast / Cast only / all /
+  all+Invert / Ground only, Flat shading) at four views.
+
+A new check starts with no golden; `--capture-missing` writes the goldens
+that don't exist yet and never overwrites one that does, so adding coverage
+can't hide a changed output. Commit such goldens on their own.
+
+After an INTENDED output change, re-capture explicitly, in its own commit:
 
 ```sh
 node tools/harness/sweep.mjs demo --out tools/harness/golden/demo.json
 node tools/harness/sweep.mjs pen_files/arches.pen --out tools/harness/golden/arches.json
+node tools/harness/sweep.mjs tools/harness/fixtures/curves.pen --out tools/harness/golden/curves.json
+node tools/harness/fill-matrix.mjs tools/harness/fixtures/demo-fills.pen --out tools/harness/golden/fills-demo-fills.json
+node tools/harness/fill-matrix.mjs pen_files/arches.pen --inject-fills --out tools/harness/golden/fills-arches.json
 node tools/harness/verify-golden.mjs --recapture-hashes
 ```
+
+## Fixtures
+
+`fixtures/*.pen` are written by `make-fixtures.mjs` from `fixture-defs.mjs`
+— rebuild them with `node tools/harness/make-fixtures.mjs`, and re-capture
+the goldens that use a fixture in the same commit as any change to it. Both
+are ordinary version-2 scenes and open in the app.
+
+- `curves.pen` — the demo mesh as an OBJ, plus `l` curves: a helix lying on
+  the torus (exercises Surface tolerance), a ring passing in front of and
+  behind the torus (visible and hidden Curves), and a line through the hole.
+- `demo-fills.pen` — the built-in demo mesh with the fixture fill layers:
+  Hatch at 45° and 135°, a third at 217° with its own spacing, Circles at
+  the page centre, and a second Circles layer off-centre with its own
+  spacing.
 
 ## Usage
 
@@ -103,18 +139,22 @@ app's built-in demo mesh as an independent second scene.
 |---|---|
 | `app-env.mjs` | the browser stand-in (`THREE`, `document`, fake controls) the app modules need at import time. Import it first. |
 | `app.mjs` | the main thread: `.pen` import → worker `load` → camera/settings → `generate` → result. `openScene()` / `HarnessApp`. |
-| `svg.mjs` | `renderResult`'s per-layer path building (`layerPathD`, calling the same builders `renderResult` does) and a paper-space SVG writer. |
+| `svg.mjs` | `renderResult`'s per-layer path building (`layerPathD`, calling the same builders `renderResult` does — `fill-emit.js` for Circles), a paper-space SVG writer, and the `d`-string measures (`pathDToSegs`, `pathDLength`, `coverageCells`). |
 | `raster.mjs` | tiny anti-aliased line rasterizer + PNG writer, so a run can be looked at. Debug aid only. |
 | `run.mjs` | CLI. |
 | `contour-audit.mjs` | Contour-specific diagnostics (see below). |
 | `double-ink.mjs` | finds overlapping near-coincident ink within a layer. |
 | `sweep.mjs` | multi-view golden-output fingerprint + diff, and `--compare`. |
+| `fill-matrix.mjs` | the fill layers' golden fingerprint: shadow configurations x views; same file shape as `sweep.mjs`, diffed by it. |
+| `fixture-defs.mjs` | what the committed fixtures contain (the fixture fill layers, the curves OBJ). |
+| `make-fixtures.mjs` | writes `fixtures/` from `fixture-defs.mjs`. |
 | `sort-bench.mjs` | checks and times `sortSubpathsForPlot` (`path-model.js`), the export's "Sort paths to minimise pen travel". Imports only that module. |
 | `verify-golden.mjs` | one-command check of every committed golden (see above). |
+| `fixtures/` | the harness's own committed scenes. |
 | `golden/` | the committed fingerprints and combined-SVG hashes. |
 | `vendor/three.min.js` | three.js r128, byte-identical to the CDN file `index.html` loads. |
 
-## Two things the harness cannot reproduce
+## What the harness cannot reproduce
 
 - **Viewport size.** The solver works in viewport pixels, and a `.pen` file
   doesn't record how big the browser's 3D pane was. The default (798×947) was
@@ -126,7 +166,11 @@ app's built-in demo mesh as an independent second scene.
   `generate` is sent `shadingBuffer: null`. With Smooth shading on, the worker
   posts a (non-fatal) error and skips Hatch/Circles — the run header reports it
   as `warning:`. Line layers are unaffected; hatch/circle output is not
-  trustworthy here.
+  trustworthy here, which is why every golden solves with Smooth shading
+  off.
+- **Texture stacks.** The main-thread texture filters draw from
+  `Math.random` (overshoot, jitter, gaps, and the shared wobble field's
+  seed), so their output isn't reproducible and no golden covers them.
 
 ## contour-audit.mjs
 
