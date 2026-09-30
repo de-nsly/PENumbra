@@ -17,7 +17,8 @@
 import { $, dashOnFraction, svgEl } from './main.js';
 import { layerById, layerType, layers } from './layers.js';
 import { appendPolylineD, contourPieces, creasePieces, silhouettePieces } from './chain.js';
-import { appendTexturedPolylinesD, applyTextureStack, arcToBezierSegments, hatchFamilyAngleDeg } from './hatch-texture.js';
+import { appendTexturedPolylinesD, applyTextureStack, hatchFamilyAngleDeg } from './hatch-texture.js';
+import { appendArcLayerD } from './fill-emit.js';
 import { activeTab, generateFinished } from './panel-controls.js';
 import { computeLayoutStats } from './layout/layout-model.js';
 import { resetPaperViewFit } from './paper-preview.js';
@@ -95,32 +96,8 @@ export function renderResult(m){
     if (L.type === 'circles'){
       const pieces = m.circlePatternSegs && m.circlePatternSegs[L.id];
       if (!L.on || !pieces || !pieces.length) continue;
-      const tex = applyTextureStack({ rep: 'arcs', pieces }, L.texture,
-        { geometry: T.geometry, mmToPx: pxPerMm() });
       const d = [];
-      if (tex.rep === 'polylines'){
-        // Wobbled: no longer circles — emitted as dense polylines.
-        appendTexturedPolylinesD(d, tex.polylines, pathStats);
-      } else {
-        // Every piece is still a genuine circular arc all the way through,
-        // so it can be emitted as a handful of Bezier curves instead of a
-        // dense polyline.
-        for (const piece of tex.pieces){
-          const segs = arcToBezierSegments(piece.cx, piece.cy, piece.radius, piece.u0, piece.u1);
-          if (!segs.length) continue;
-          const sweep = Math.abs(piece.u1 - piece.u0) * 2 * Math.PI;   // u is a fraction of a full turn, not radians
-          pathStats.paths++;
-          if (Math.abs(sweep - 2*Math.PI) < 1e-4) pathStats.closedPaths++;
-          pathStats.segments += segs.length;   // one per emitted C token, matching computeDStats
-          pathStats.lenPx += piece.radius * sweep;
-          d.push('M', segs[0].p0[0].toFixed(2), segs[0].p0[1].toFixed(2));
-          for (const seg of segs){
-            d.push('C', seg.c1[0].toFixed(2), seg.c1[1].toFixed(2),
-                        seg.c2[0].toFixed(2), seg.c2[1].toFixed(2),
-                        seg.p3[0].toFixed(2), seg.p3[1].toFixed(2));
-          }
-        }
-      }
+      appendArcLayerD(d, pieces, L.texture, { geometry: T.geometry, mmToPx: pxPerMm() }, pathStats);
       const g = svgEl('g');
       g.id = 'g_' + L.id;
       g.setAttribute('fill', 'none');

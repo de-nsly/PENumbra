@@ -26,6 +26,10 @@ did. Two things were deliberately NOT done and should not be re-proposed without
 worker's `generate()` was left whole, and three of Phase 7's five items were measured and declined —
 §6 has the numbers and the benches to re-run.
 
+**New fill types (branch `new-shading-types`):** Contours, Flow, Stipple, Halftone and Scribble are
+planned in `docs/shading-types-plan.md` — read it before touching fill layers. Its §4 (golden coverage
+for every layer: Curves, Circles, a shading matrix) comes before any fill-layer code.
+
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
 which holds one path per draw layer (`layerPaths`, `layerVisible`, `overrideStyle`).
@@ -68,6 +72,7 @@ js/paper-layout.js   - PAPERS/getMargins/computePaperLayout/pxPerMm, renderPaper
 js/chain.js          - chaining and merge passes: worker segments -> polylines (pure geometry, imports nothing)
 js/hatch-texture.js  - the texture filter implementations behind TEXTURE_FILTERS, and applyTextureStack
 js/render-result.js  - renderResult(): the worker's result becomes the on-screen SVG; refreshStatusR() stats readout
+js/fill-emit.js      - a fill layer's pieces -> texture stack -> path data (pure; shared by renderResult and tools/harness)
 js/path-model.js     - d-string <-> typed segments, dash splitting, the margin trim, computeDStats (curve-preserving)
 js/export.js         - exportSvg(): the Export button, both modes (clone of the screen, or one path per pen)
 js/panel-controls.js - control panel wiring, gatherSettings(), generate/staleness/auto-generate state
