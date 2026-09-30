@@ -1,2 +1,3 @@
 fd7da4bc816bd7f29294ab8e6eff707d536be1d979558c1c1eb6d536835e2b0b *demo-so+iv+ih+sv+sh+cv+ch+h1+h2+h3.svg
 c6508c96adf1c921221c63886a120cbbf4fde2b68ff7f7505ccaf434aa92bb74 *arches-so+iv+ih+sv+sh+cv+ch+h1+h2+h3.svg
+4d311dab1c840d74c29dc5f27fe725388a7ad16ae5515a55a27bd6860dc29102 *curves-so+iv+ih+sv+sh+cv+ch+kv+kh.svg
