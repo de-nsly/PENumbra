@@ -757,7 +757,7 @@ input[type=number]{width:58px}
 /* One fill layer's settings, in the shared #fillSettings host below the
    list: the same block surface as the rows it belongs to, headed by the
    layer's name (.vpLabel) since it can sit well below the row clicked. */
-.layerSettings{padding:0 8px 8px}
+.layerSettings{padding:2px 8px 8px}
 .swatch{width:50px;height:14px;background:var(--paper);border-radius:2px;display:block}
 #pageColor{width:56px;height:24px;border:1px solid var(--line);border-radius:4px;background:none;cursor:pointer}
 .rowsHead{display:grid;grid-template-columns:16px 50px 1fr 88px 58px;gap:6px;
