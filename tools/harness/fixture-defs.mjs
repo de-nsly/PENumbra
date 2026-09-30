@@ -9,7 +9,8 @@
      hatch layers at the default angles/thresholds, a third past 180° with
      its own spacing (the range the version-1 migration relies on), Circles
      at the page centre, and a second Circles layer off-centre with its own
-     spacing, so two circles passes solve in one generate.
+     spacing, so two circles passes solve in one generate; then one Hatch
+     and one Circles layer with Tone: uniform.
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),
@@ -27,6 +28,9 @@ export function fixtureFillLayers(){
     newFillLayer('hatch',   'f1', { on: true, angleDeg: 217, minSpacing: 0.6, maxSpacing: 5, threshold: 0.7 }),
     newFillLayer('circles', 'cr', { on: true }),
     newFillLayer('circles', 'f2', { on: true, centerX: 40, centerY: -30, minSpacing: 1.5, maxSpacing: 9, threshold: 0.6 }),
+    // Tone: uniform (plan §3.3) — the whole visible surface at Min spacing.
+    newFillLayer('hatch',   'f3', { on: true, tone: 'uniform', angleDeg: 100, minSpacing: 2 }),
+    newFillLayer('circles', 'f4', { on: true, tone: 'uniform', centerX: -50, centerY: 60, minSpacing: 2.5 }),
   ];
 }
 export const FIXTURE_FILL_IDS = fixtureFillLayers().map(L => L.id);
