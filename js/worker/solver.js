@@ -2036,6 +2036,88 @@ function generate(cam, S, shadingBuffer){
     return { f: bestF, x: w[0], y: w[1], z: w[2] };
   };
 
+  /* 6.95 · the surface probe — "what is at this screen point?", the facts
+     every point-sampled fill pass asks (Circles here, and the new fill
+     types of docs/shading-types-plan.md), apart from what each pass then
+     decides about them. Built once per generate().
+       modelProbe(px, py) → null where no front face is visible, else the
+         nearest visible face's hit { f, x, y, z } (pickVisibleFace) plus
+         `t`, the brightness there: Smooth shading → the shading buffer at
+         that point (null when no buffer arrived — warned once at the top of
+         generate()), Flat → the face's bright[f].
+       modelShadowed(hit) → whether Cast shadows puts that point in shadow
+         (false with Cast shadows off). Its own call because a pass may not
+         need it: Circles' Flat path skips it whenever brightness alone
+         already decides.
+       groundProbe(px, py) → null where the model covers the ground from the
+         camera, NO_GROUND where the view ray never reaches the ground plane
+         (behind the camera / above the horizon), else the world point
+         [x, y, z] on it. groundProbe itself is null unless Ground shadow is
+         on, the light is above the horizon and a pass samples the ground.
+       groundShadowed(w) → whether that ground point is in shadow.
+       groundPageBounds — the worker-px rectangle that lands exactly on the
+         full printable page once computePaperLayout's contain-fit
+         transform is applied (see its own comment in gatherSettings(),
+         js/panel-controls.js); the plain viewport rectangle for a stale
+         settings blob that arrives without it. */
+  const castSm = (S.shadow && S.shadow.on) ? sharedShadowMap : null;
+  const modelProbe = (px, py) => {
+    const hit = pickVisibleFace(px, py);
+    if (!hit) return null;
+    hit.t = smoothH
+      ? (shadingBuf ? Math.max(0, sampleShading(shadingBuf.pixels, shadingBuf.w, shadingBuf.h, px, py).brightness) : null)
+      : bright[hit.f];
+    return hit;
+  };
+  const modelShadowed = hit => !!(castSm && castSm.kept && castSm.test(hit.x, hit.y, hit.z, hit.f));
+  const NO_GROUND = [];
+  const groundPageBounds = S.invertPageBounds || { x0:0, x1:W, y0:0, y1:H };
+  let groundProbe = null, groundShadowed = null;
+  if (S.ground && S.ground.on && Ly > 1e-6 && circlesPasses.length){
+    let bbMinY3 = Infinity;
+    for (let i=1; i<pos.length; i+=3) if (pos[i] < bbMinY3) bbMinY3 = pos[i];
+    const gy3 = bbMinY3 - (S.ground.off || 0) * M.radius;
+    const viewRayPointAtC = (px, py, c) => {
+      const ndcX=(px/W-0.5)*2, ndcY=(0.5-py/H)*2;
+      const A11=P[0]-ndcX*P[3], A12=P[4]-ndcX*P[7];
+      const A21=P[1]-ndcY*P[3], A22=P[5]-ndcY*P[7];
+      const b1=-(P[8]-ndcX*P[11])*c-(P[12]-ndcX*P[15]);
+      const b2=-(P[9]-ndcY*P[11])*c-(P[13]-ndcY*P[15]);
+      const det=A11*A22-A12*A21;
+      return [(b1*A22-A12*b2)/det, (A11*b2-b1*A21)/det, c];
+    };
+    const viewToWorld = (a,b,c) => {
+      const tx=a-V[12], ty=b-V[13], tz=c-V[14];
+      return [V[0]*tx+V[1]*ty+V[2]*tz, V[4]*tx+V[5]*ty+V[6]*tz, V[8]*tx+V[9]*ty+V[10]*tz];
+    };
+    // The two view-space depths groundWorldAt samples the ray at —
+    // named so the ray-hit depth check below can't drift out of sync
+    // with them.
+    const RAY_C1 = -1, RAY_C2 = -5;
+    const groundWorldAt = (px, py) => {
+      const p1 = viewToWorld(...viewRayPointAtC(px, py, RAY_C1));
+      const p2 = viewToWorld(...viewRayPointAtC(px, py, RAY_C2));
+      const dir = [p2[0]-p1[0], p2[1]-p1[1], p2[2]-p1[2]];
+      if (Math.abs(dir[1]) < 1e-9) return null;
+      const t = (gy3 - p1[1]) / dir[1];
+      // Reject on the ray-hit's own view-space depth against the
+      // camera's real near plane — not an arbitrary ray-parameter
+      // cutoff (the old `t<0` rejected a scale-dependent ~1-world-unit
+      // strip in front of the camera, which is wrong at both ends: too
+      // permissive in perspective near the true horizon, and a live
+      // bug in orthographic where it doesn't correspond to anything
+      // meaningful at all).
+      const viewZHit = RAY_C1 + t * (RAY_C2 - RAY_C1);
+      if (viewZHit >= nearZ) return null;   // behind the camera or closer than the near plane
+      return [p1[0]+dir[0]*t, gy3, p1[2]+dir[2]*t];
+    };
+    groundProbe = (px, py) => {
+      if (coverPoint(px, py, null)) return null;   // model covers the ground here from the camera
+      return groundWorldAt(px, py) || NO_GROUND;
+    };
+    groundShadowed = w => sharedShadowMap.test(w[0], w[1], w[2], -1);
+  }
+
   /* 7 · circles pattern — one unified layer (single checkbox), drawing
      BOTH a ground-plane ring set (gated by the existing Ground shadow
      checkbox) and a model-surface ring set (gated by Cast shadows / Soft
@@ -2075,100 +2157,56 @@ function generate(cam, S, shadingBuffer){
     const cx5 = circlesPass.centerX || 0, cy5 = circlesPass.centerY || 0;
     const segs = [];
 
-    if (S.ground && S.ground.on && Ly > 1e-6){
-      grAttempt: {
-        let bbMinY3 = Infinity;
-        for (let i=1; i<pos.length; i+=3) if (pos[i] < bbMinY3) bbMinY3 = pos[i];
-        const gy3 = bbMinY3 - (S.ground.off || 0) * M.radius;
-        const gpSm = sharedShadowMap;
-        if (!gpSm.kept) break grAttempt;   // no occluders — shadow test would always be false
-        // Worker-px rectangle that lands exactly on the full printable page
-        // once computePaperLayout's contain-fit transform is applied — see
-        // its own comment in gatherSettings() (js/panel-controls.js). Falls
-        // back to the plain viewport rectangle for stale settings blobs
-        // that arrive without it.
-        const pb = S.invertPageBounds || { x0:0, x1:W, y0:0, y1:H };
-
-        const viewRayPointAtC = (px, py, c) => {
-          const ndcX=(px/W-0.5)*2, ndcY=(0.5-py/H)*2;
-          const A11=P[0]-ndcX*P[3], A12=P[4]-ndcX*P[7];
-          const A21=P[1]-ndcY*P[3], A22=P[5]-ndcY*P[7];
-          const b1=-(P[8]-ndcX*P[11])*c-(P[12]-ndcX*P[15]);
-          const b2=-(P[9]-ndcY*P[11])*c-(P[13]-ndcY*P[15]);
-          const det=A11*A22-A12*A21;
-          return [(b1*A22-A12*b2)/det, (A11*b2-b1*A21)/det, c];
-        };
-        const viewToWorld = (a,b,c) => {
-          const tx=a-V[12], ty=b-V[13], tz=c-V[14];
-          return [V[0]*tx+V[1]*ty+V[2]*tz, V[4]*tx+V[5]*ty+V[6]*tz, V[8]*tx+V[9]*ty+V[10]*tz];
-        };
-        // The two view-space depths groundWorldAt samples the ray at —
-        // named so the ray-hit depth check below can't drift out of sync
-        // with them.
-        const RAY_C1 = -1, RAY_C2 = -5;
-        const groundWorldAt = (px, py) => {
-          const p1 = viewToWorld(...viewRayPointAtC(px, py, RAY_C1));
-          const p2 = viewToWorld(...viewRayPointAtC(px, py, RAY_C2));
-          const dir = [p2[0]-p1[0], p2[1]-p1[1], p2[2]-p1[2]];
-          if (Math.abs(dir[1]) < 1e-9) return null;
-          const t = (gy3 - p1[1]) / dir[1];
-          // Reject on the ray-hit's own view-space depth against the
-          // camera's real near plane — not an arbitrary ray-parameter
-          // cutoff (the old `t<0` rejected a scale-dependent ~1-world-unit
-          // strip in front of the camera, which is wrong at both ends: too
-          // permissive in perspective near the true horizon, and a live
-          // bug in orthographic where it doesn't correspond to anything
-          // meaningful at all).
-          const viewZHit = RAY_C1 + t * (RAY_C2 - RAY_C1);
-          if (viewZHit >= nearZ) return null;   // behind the camera or closer than the near plane
-          return [p1[0]+dir[0]*t, gy3, p1[2]+dir[2]*t];
-        };
-        const groundTest = (px, py) => {
-          if (coverPoint(px, py, null)) return false;   // model covers the ground here from the camera
-          // Ring radii reach the farthest viewport corner from the (user-
-          // positioned) center, so rings already extend past the page edge —
-          // invisible normally (off-page points are essentially never in
-          // shadow), but Invert shadows would otherwise draw those arcs into
-          // the paper margins. Only gated here, not above: it's a deliberate
-          // page-bounds policy for the inverted fill, not a correctness fix.
-          if (S.invertShadows && (px<pb.x0 || py<pb.y0 || px>pb.x1 || py>pb.y1)) return false;
-          const w = groundWorldAt(px, py);
-          // No valid ground-plane point here (behind the camera / above the
-          // horizon) means "can't be in shadow" — same as a real, tested
-          // point that comes back not-shadowed. Must still go through the
-          // same invert negation as a real result, not an unconditional
-          // false: otherwise every such point stays permanently blank even
-          // when inverted, which is exactly the leftover horizon/near-plane
-          // cutoff this was meant to fix.
-          if (!w) return S.invertShadows;
-          const result = gpSm.test(w[0], w[1], w[2], -1);
-          return S.invertShadows ? !result : result;
-        };
-        // Rings need to reach the full page under Invert shadows, not just
-        // the viewport rectangle — see pb above.
-        const groundCorners = S.invertShadows
-          ? [[pb.x0,pb.y0],[pb.x1,pb.y0],[pb.x0,pb.y1],[pb.x1,pb.y1]]
-          : [[0,0],[W,0],[0,H],[W,H]];
-        // Pushed into the one shared list the cast pass below also feeds:
-        // which surface an arc came from stops mattering the moment
-        // mergeRingPieces rejoins them, so nothing tags the source.
-        for (const piece of buildPatternSegsFromTest(groundTest, cx5, cy5, minS, groundCorners)) segs.push(piece);
-      }
+    // The ground ring set — only when the shadow map holds occluders at all
+    // (without any, no ground point could ever test as shadowed).
+    if (groundProbe && sharedShadowMap.kept){
+      const pb = groundPageBounds;
+      const groundTest = (px, py) => {
+        // Ring radii reach the farthest viewport corner from the (user-
+        // positioned) center, so rings already extend past the page edge —
+        // invisible normally (off-page points are essentially never in
+        // shadow), but Invert shadows would otherwise draw those arcs into
+        // the paper margins. A deliberate page-bounds policy for the
+        // inverted fill, not a correctness fix. (Tested before the probe's
+        // coverage test rather than after it: both are pure yes/no tests
+        // that return false, so the order changes nothing but the cost.)
+        if (S.invertShadows && (px<pb.x0 || py<pb.y0 || px>pb.x1 || py>pb.y1)) return false;
+        const w = groundProbe(px, py);
+        if (!w) return false;   // model covers the ground here from the camera
+        // No valid ground-plane point here (behind the camera / above the
+        // horizon) means "can't be in shadow" — same as a real, tested
+        // point that comes back not-shadowed. Must still go through the
+        // same invert negation as a real result, not an unconditional
+        // false: otherwise every such point stays permanently blank even
+        // when inverted, which is exactly the leftover horizon/near-plane
+        // cutoff this was meant to fix.
+        if (w === NO_GROUND) return S.invertShadows;
+        const result = groundShadowed(w);
+        return S.invertShadows ? !result : result;
+      };
+      // Rings need to reach the full page under Invert shadows, not just
+      // the viewport rectangle — see groundPageBounds.
+      const groundCorners = S.invertShadows
+        ? [[pb.x0,pb.y0],[pb.x1,pb.y0],[pb.x0,pb.y1],[pb.x1,pb.y1]]
+        : [[0,0],[W,0],[0,H],[W,H]];
+      // Pushed into the one shared list the cast pass below also feeds:
+      // which surface an arc came from stops mattering the moment
+      // mergeRingPieces rejoins them, so nothing tags the source.
+      for (const piece of buildPatternSegsFromTest(groundTest, cx5, cy5, minS, groundCorners)) segs.push(piece);
     }
 
     if ((S.shadow && S.shadow.on) || circlesThr > 0){
-      const cpSm = (S.shadow && S.shadow.on) ? sharedShadowMap : null;
       const invertShadows = !!S.invertShadows;
       const castTest = (px, py, r) => {
-        const hit = pickVisibleFace(px, py);
+        const hit = modelProbe(px, py);
         if (!hit) return false;                                  // background — no surface to shadow
         if (smoothH){
           // Smooth Shading: one buffer sample already IS
           // max(0,N·L)*shadowFactor as a single continuous value, so
           // there's no separate cast-shadow override branch, unlike flat
           // mode below.
-          if (!shadingBuf) return false;   // warned once already, above the face loop equivalent
-          const bFp = Math.max(0, sampleShading(shadingBuf.pixels, shadingBuf.w, shadingBuf.h, px, py).brightness);
+          if (hit.t === null) return false;   // no buffer — warned once already, at the top of generate()
+          const bFp = hit.t;
           let result = false;
           if (bFp < circlesThr){
             const spacing = minS + bFp*(maxS-minS);
@@ -2178,7 +2216,7 @@ function generate(cam, S, shadingBuffer){
           return invertShadows ? !result : result;
         }
         // Flat Shading: exact per-face scalar, unchanged.
-        const bF = bright[hit.f];
+        const bF = hit.t;
         let brightOK = false, brightStep = 1;
         if (bF < circlesThr){
           const spacing = minS + bF*(maxS-minS);
@@ -2196,7 +2234,7 @@ function generate(cam, S, shadingBuffer){
         // Cast shadow's override applies unconditionally in Flat Shading
         // (no separate Soft Shadow gradient here to hand off an "away from
         // light" side to, unlike Smooth Shading).
-        else if (cpSm && cpSm.kept && cpSm.test(hit.x, hit.y, hit.z, hit.f)) result = true;
+        else if (modelShadowed(hit)) result = true;
         else result = brightOK;
         return invertShadows ? !result : result;
       };
