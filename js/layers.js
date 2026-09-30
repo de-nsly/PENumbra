@@ -52,11 +52,18 @@
    host — the container in index.html the row is appended to; the edge
    layers are split across three so each group's solve settings can sit
    directly under the rows they affect.
-   settings — a fill type's own solve settings, in row order. Each is a
-   slider: {key, label, min, max, step, def, unit, decimals}. `paperHalf`
-   means the range is half the page in that axis instead of min/max (the
-   circles centre, an offset from the page centre). `soft` marks a setting
-   Soft shadows disables, dimmed in the row like the shadow controls.
+   settings — a fill type's own solve settings, in row order. By default a
+   setting is a slider: {key, label, min, max, step, def, unit, decimals}.
+   `paperHalf` means the range is half the page in that axis instead of
+   min/max (the circles centre, an offset from the page centre). `soft`
+   marks a setting Soft shadows disables, dimmed in the row like the shadow
+   controls. Two other kinds:
+     kind:'select'    {key, label, options:[{value, label}], def} — a
+                      segmented toggle for up to three options, a dropdown
+                      beyond that; the value is the option's string
+     kind:'checkbox'  {key, label, def} — a boolean
+   Any setting may carry showIf:{key, values}: shown in the row only while
+   the layer's `key` setting is one of `values` (settingShown).
    thrFallback — only the loaders use it: the threshold an old scene's
    global slider stood for when it held no number.
    listName — the name in the Texture tab's layer list (layerListName),
@@ -143,9 +150,18 @@ export function newFillLayer(type, id, over){
   for (const s of T.settings) L[s.key] = s.def;
   return Object.assign(L, over);
 }
+// A select or checkbox setting — a value that is not a number.
+function isChoiceSetting(spec){ return spec.kind === 'select' || spec.kind === 'checkbox'; }
+// Whether a setting's row is shown for this layer (its showIf, if any).
+export function settingShown(L, spec){
+  return !spec.showIf || spec.showIf.values.includes(L[spec.showIf.key]);
+}
 // Keeps a fill setting inside its slider's range (paperHalf sliders are
-// bounded by the page, so only their type is checked here).
+// bounded by the page, so only their type is checked here); a select value
+// must be one of its options and a checkbox a boolean, else the default.
 function clampSetting(spec, v){
+  if (spec.kind === 'select') return spec.options.some(o => o.value === v) ? v : spec.def;
+  if (spec.kind === 'checkbox') return typeof v === 'boolean' ? v : spec.def;
   const n = +v;
   if (!Number.isFinite(n)) return spec.def;
   if (spec.paperHalf) return n;
@@ -384,6 +400,9 @@ function fillSettingsFor(rec, T, settings, id){
   const out = {};
   for (const spec of T.settings){
     const own = rec[spec.key];
+    // No scene before a select/checkbox setting existed held one globally:
+    // a record without it takes the default.
+    if (isChoiceSetting(spec)){ out[spec.key] = own === undefined ? spec.def : clampSetting(spec, own); continue; }
     out[spec.key] = (own !== undefined && Number.isFinite(+own))
       ? clampSetting(spec, +own)
       : clampSetting(spec, globalFillSetting(spec, settings, legacy, T));
