@@ -90,8 +90,8 @@ export function renderResult(m){
   const rawLenByLayer = {};
   // Paint order is the REVERSE of the hierarchy in layers: the highest-
   // priority layer (Silhouette, first) must end up LAST in the SVG so it
-  // paints on top, and the lowest (Circles, last) paints first/underneath
-  // everything else.
+  // paints on top, and the lowest (the last fill layer) paints first,
+  // underneath everything else.
   // Which branch builds a layer is its type's geometry (LAYER_TYPES in
   // layers.js): arcs, paths (an edge layer's chained segments, or a fill
   // layer's `fills` payload) or lines (Hatch).

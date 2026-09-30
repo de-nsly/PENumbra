@@ -70,7 +70,7 @@ js/main.js           - $, svgEl/SVG_NS, downloadFile, focus guards, PEN_LIBRARY/
 js/settings.js       - SETTINGS registry: one entry per control (regen flag, label unit/decimals/presets, scene persistence, onRestore hook)
 js/layers.js         - layer instances (layers, LAYER_TYPES), TEXTURE_FILTERS schema, .pen v1/v2 layer loading (pure data, no DOM)
 js/texture-stack.js  - the Texture tab's per-layer stack editor
-js/paper-preview.js  - pan/zoom for the on-screen paper pane, rulers, circles-centre gizmo
+js/paper-preview.js  - pan/zoom for the on-screen paper pane, rulers, the fill-layer centre gizmo
 js/layer-rows.js     - the Lines tab's layer rows + fill settings panels, the dash editor, layerStyle/applyLayerStyle
 js/paper-layout.js   - PAPERS/getMargins/computePaperLayout/pxPerMm, renderPaper(), trim mask, page + guide colours
 js/chain.js          - chaining and merge passes: worker segments -> polylines (pure geometry, imports nothing)
@@ -161,8 +161,10 @@ silhouette family), `cv`/`ch` crease, `kv`/`kh` curves (an OBJ file's `l` polyli
 Hatch/Crosshatch/Deep shadow), `cr` the first circles layer; layers the user adds get `f1`, `f2`, …
 (`nextFillId`, never reused in a session). Edge layers are fixed singletons; fill layers can be added,
 duplicated, deleted and reordered among themselves, any number of each type. Every fill setting is the
-layer's own — `angleDeg` (hatch), `minSpacing`/`maxSpacing` in mm, `threshold`, and `centerX`/`centerY` for
-circles — declared by its type's `settings` schema, which also drives the row's sliders. Names are derived
+layer's own — `tone` (lighting / uniform), `angleDeg` (hatch), `minSpacing`/`maxSpacing` in mm,
+`threshold`, and `centerX`/`centerY` for circles — declared by its type's `settings` schema (sliders,
+selects, checkboxes, `showIf`), which also drives the row's controls and the worker pass descriptor
+(`fillPasses`). Names are derived
 from the type plus the layer's number among its type (`layerName`), never stored. The instance is the
 state; the Lines-tab rows (`layerEls`, `layer-rows.js`) are a view of it. `texture` is an ordered stack of
 filter entries typed by `TEXTURE_FILTERS`; an empty stack is no texture. Every layer applies its own —

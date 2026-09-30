@@ -2119,12 +2119,12 @@ function generate(cam, S, shadingBuffer){
     groundShadowed = w => sharedShadowMap.test(w[0], w[1], w[2], -1);
   }
 
-  /* 7 · circles pattern — one unified layer (single checkbox), drawing
-     BOTH a ground-plane ring set (gated by the existing Ground shadow
-     checkbox) and a model-surface ring set (gated by Cast shadows / Soft
-     shadows), sharing one Center X/Y and reading spacing directly from
-     the global Hatch Min/Max spacing sliders — no dedicated spacing
-     setting of its own. Density on the model-surface set mirrors regular
+  /* 7 · circles pattern — one pass per Circles layer, each drawing BOTH a
+     ground-plane ring set (gated by the Ground shadow checkbox) and a
+     model-surface ring set (gated by Cast shadows / Soft shadows, or the
+     layer's Tone: uniform, which rings the whole visible surface), with the
+     layer's own Center X/Y and Min/Max spacing shared by both sets.
+     Density on the model-surface set mirrors regular
      hatch's own mechanism exactly: within the qualifying brightness
      region, spacing interpolates continuously from Min to Max, then
      snaps to the nearest power-of-2 multiple of Min so rings stay

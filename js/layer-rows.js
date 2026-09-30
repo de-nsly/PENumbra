@@ -205,7 +205,8 @@ export function applyLayerStyle(id){
    below the whole list, and the selected layer's is the one shown — so
    the settings always appear in the same place, whichever block was
    clicked. Clicking the selected row again deselects it and the panel
-   goes away. The circles centre gizmo follows the selected layer, and so
+   goes away. The centre gizmo (for a type with a page centre — Circles)
+   follows the selected layer, and so
    does the Texture tab's layer picker (one way — see selectFill).
    Fill rows can be dragged to reorder among themselves; edge rows keep
    the fixed hierarchy above them. Order is drawing priority and, for the
@@ -234,14 +235,14 @@ function setSelectedFill(id){
     row.classList.toggle('rowSelected', row.dataset.layer === id);
   for (const panel of $('fillSettings').children)
     panel.hidden = panel.dataset.layer !== id;
-  updateTextureGizmo();   // the gizmo follows whichever circles layer is selected
+  updateTextureGizmo();   // the centre gizmo follows the selected layer
 }
 // Every fill row's settings controls, by layer id then setting key
 // (buildFillSetting's records, plus the showIf wrapper), so the gizmo / a
 // paper change / the Soft shadows toggle can refresh them without
 // rebuilding the rows.
 const fillRowEls = {};
-// Half the page in each axis — the range of a circles centre slider.
+// Half the page in each axis — the range of a page-centre (paperHalf) slider.
 function paperHalf(axis){
   const layout = computePaperLayout();
   if (!layout) return 150;
@@ -264,7 +265,7 @@ function syncFillRowShown(id){
   if (!els || !L) return;
   for (const key in els) els[key].wrap.hidden = !settingShown(L, els[key].spec);
 }
-// Re-applies every circles centre slider's range after a paper change.
+// Re-applies every page-centre (paperHalf) slider's range after a paper change.
 export function syncFillRowRanges(){
   for (const L of layers){
     const els = fillRowEls[L.id];
@@ -554,7 +555,10 @@ export function buildLayerRows(){
       // Fades the Lines-section sliders that belong to a layer group once that
       // group draws nothing (panel-controls.js).
       syncLineLayerUI();
-      updateTextureGizmo();   // the Circles centre gizmo follows its layer's checkbox
+      // Redraws the preview overlay: the debug path-endpoint markers skip
+      // layers that are off (the centre gizmo itself ignores the checkbox —
+      // a centre is worth placing before switching its layer on).
+      updateTextureGizmo();
       renderTextureStack();   // the Texture tab lists only enabled layers
     });
     if (isFill){

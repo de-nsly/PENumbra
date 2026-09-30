@@ -13,7 +13,8 @@
    there is no display-only toggle.
 
    Instance shape: { id, type, on, pen, dash, texture, ...fill settings }
-     id       the persisted key: layer groups in a result (m.groups[id]),
+     id       the persisted key: a layer's output in a result (m.groups[id],
+              m.circlePatternSegs[id], m.fills[id]),
               Layout block layerPaths/layerVisible/overrideStyle, the row
               DOM (layerEls[id]), the SVG group g_<id>. Edge layers are
               singletons whose id is their type; the four original fill
@@ -27,10 +28,10 @@
               every layer. renderResult applies it to fill and edge
               layers alike.
      fill settings  every solve setting of a fill layer, one field per
-              entry in its type's `settings` schema: angleDeg (hatch),
-              minSpacing/maxSpacing (mm), threshold, and centerX/centerY
-              (circles, mm from the page centre). Nothing is shared
-              between instances.
+              entry in its type's `settings` schema: tone (every fill
+              type), angleDeg (hatch), minSpacing/maxSpacing (mm),
+              threshold, and centerX/centerY (circles, mm from the page
+              centre). Nothing is shared between instances.
 
    Names are derived, never stored: a fill layer is its type's name plus
    its number among the layers of that type (layerName) — "Hatch 1",
@@ -113,13 +114,13 @@ export const LAYER_TYPES = {
   kv: { kind:'edge', name:'Curves',                chain:'crease',     geometry:'paths', host:'edgeRowsCurves' },
   kh: { kind:'edge', name:'· hidden',              chain:'crease',     geometry:'paths', host:'edgeRowsCurves', listName:'Curves hidden' },
   hatch: { kind:'fill', name:'Hatch', geometry:'lines', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
     // A full turn, not the half a line family repeats over: the carrier
     // lines of 217° and of 37° are the same direction but anchored from
     // opposite ends of the drawing, so they do not coincide. Scenes from
     // before per-layer angles had an effective angle of up to 270 (the
     // global angle plus a 90° offset), and keeping the range this wide is
     // what lets them migrate to exactly the lines they drew before.
-    TONE_SETTING,
     { key:'angleDeg',   label:'Angle',       min:0,   max:360, step:1,    def:45,   unit:'°',  decimals:0 },
     { key:'minSpacing', label:'Min spacing', min:0.1, max:5,   step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
     { key:'maxSpacing', label:'Max spacing', min:1,   max:20,  step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
