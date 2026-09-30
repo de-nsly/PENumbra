@@ -167,31 +167,38 @@ function clearStale(){
 
 /* The worker's fill passes: one descriptor per enabled fill layer, in layer
    order (the hatch cap is shared across hatch passes, so order matters).
-     hatch   { id, type, angleDeg, thr }
-     circles { id, type, thr, centerX, centerY }   (centre in worker px)
-   Every value is the layer's own (layers.js); nothing is shared between
-   passes except the segment cap. Spacing is authored in mm and converted
-   here, as is the circles centre, which the user sets as an offset from
-   the page centre and the solver wants in its own pixel space.
-   thr is the layer's "below" threshold. Soft shadows off → 0 for every
-   pass (unreachable since brightness is always >=0), disabling the ambient
-   brightness-based bands while leaving Cast/Ground shadow fills (which
-   don't go through this threshold) untouched; the layers' own values are
-   left alone so re-enabling Soft shadows restores exactly what the user
-   had. */
+     hatch   { id, type, angleDeg, minS, maxS, thr }
+     circles { id, type, minS, maxS, thr, centerX, centerY }   (centre in worker px)
+   Built from the type's settings schema (layers.js), one field per setting,
+   in schema order: its `pass` name or its own key. Every value is the
+   layer's own; nothing is shared between passes except the segment cap.
+   - Spacing is authored in mm (`unit:'mm'`) and converted here.
+   - A `paperHalf` centre is set as an offset from the page centre and the
+     solver wants it in its own pixel space.
+   - thr, a `soft` setting (the layer's "below" threshold): Soft shadows off
+     → 0 for every pass (unreachable since brightness is always >=0),
+     disabling the ambient brightness-based bands while leaving Cast/Ground
+     shadow fills (which don't go through this threshold) untouched; the
+     layers' own values are left alone so re-enabling Soft shadows restores
+     exactly what the user had. */
+function passValue(spec, v, soft, layout, mmToPx){
+  if (spec.paperHalf){
+    if (!layout) return v;
+    return spec.paperHalf === 'w' ? mmToPx(layout.paperW/2 + v - layout.offX)
+                                  : mmToPx(layout.paperH/2 + v - layout.offY);
+  }
+  if (spec.unit === 'mm') return mmToPx(v);
+  if (spec.soft) return soft ? v : 0;
+  return v;
+}
 function fillPasses(layout, mmToPx){
   const soft = $('softShadows').checked;
   const out = [];
   for (const L of layers){
     const T = layerType(L);
     if (T.kind !== 'fill' || !L.on) continue;
-    const pass = { id: L.id, type: L.type, thr: soft ? L.threshold : 0,
-      minS: mmToPx(L.minSpacing), maxS: mmToPx(L.maxSpacing) };
-    if (L.type === 'hatch') pass.angleDeg = L.angleDeg;
-    else {
-      pass.centerX = layout ? mmToPx(layout.paperW/2 + L.centerX - layout.offX) : L.centerX;
-      pass.centerY = layout ? mmToPx(layout.paperH/2 + L.centerY - layout.offY) : L.centerY;
-    }
+    const pass = { id: L.id, type: L.type };
+    for (const spec of T.settings) pass[spec.pass || spec.key] = passValue(spec, L[spec.key], soft, layout, mmToPx);
     out.push(pass);
   }
   return out;

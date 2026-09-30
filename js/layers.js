@@ -64,6 +64,11 @@
      kind:'checkbox'  {key, label, def} — a boolean
    Any setting may carry showIf:{key, values}: shown in the row only while
    the layer's `key` setting is one of `values` (settingShown).
+   How a setting reaches the worker's pass descriptor (fillPasses in
+   panel-controls.js): under `pass` if given, else its own key; a
+   `paperHalf` centre becomes a worker-pixel position, any other `unit:'mm'`
+   value is converted to worker pixels, and a `soft` one is sent as 0 while
+   Soft shadows is off. Everything else goes as it is.
    thrFallback — only the loaders use it: the threshold an old scene's
    global slider stood for when it held no number.
    listName — the name in the Texture tab's layer list (layerListName),
@@ -107,14 +112,14 @@ export const LAYER_TYPES = {
     // global angle plus a 90° offset), and keeping the range this wide is
     // what lets them migrate to exactly the lines they drew before.
     { key:'angleDeg',   label:'Angle',       min:0,   max:360, step:1,    def:45,   unit:'°',  decimals:0 },
-    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,   step:0.1,  def:1,    unit:'mm', decimals:1 },
-    { key:'maxSpacing', label:'Max spacing', min:1,   max:20,  step:0.5,  def:7,    unit:'mm', decimals:1 },
-    { key:'threshold',  label:'Below',       min:0.01, max:1,  step:0.01, def:0.92, unit:'',   decimals:2, soft:true },
+    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,   step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:1,   max:20,  step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS' },
+    { key:'threshold',  label:'Below',       min:0.01, max:1,  step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr' },
   ]},
   circles: { kind:'fill', name:'Circles', geometry:'arcs', host:'fillRows', pen:'p5', thrFallback:0.92, settings:[
-    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1 },
-    { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:7,    unit:'mm', decimals:1 },
-    { key:'threshold',  label:'Below',       min:0.01, max:1, step:0.01, def:0.92, unit:'',   decimals:2, soft:true },
+    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS' },
+    { key:'threshold',  label:'Below',       min:0.01, max:1, step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr' },
     { key:'centerX',    label:'Center X',    paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
     { key:'centerY',    label:'Center Y',    paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
   ]},
