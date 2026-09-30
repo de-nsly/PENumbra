@@ -9,6 +9,7 @@ import { parseSTL, parseOBJ, demoSoup } from './parsers.js';
 import { M, buildMesh, computeCornerNormals } from './mesh.js';
 import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternSegsFromTest, mergeRingPieces, flipBufferRowsY, sampleShading } from './geom-utils.js';
 import { MIN_SEG, pairJunctionArms, dedupCollinear, subtractCovered, dedupCrossRunCoincident } from './dedup.js';
+import { isolineChains, assembleChain, packPaths } from './isolines.js';
 /* Occlusion depth bias. The bias has exactly two legitimate jobs: absorb
    floating-point noise, and keep a surface from occluding edges that lie ON
    that surface (crease/silhouette edges vs. their fan-neighbor faces, or
@@ -181,9 +182,10 @@ function generate(cam, S, shadingBuffer){
   // Fill passes — one descriptor per enabled fill layer, in layer order (see
   // fillPasses in js/panel-controls.js): hatch {id, type, tone, angleDeg,
   // minS, maxS, thr}, circles {id, type, tone, minS, maxS, thr, centerX,
-  // centerY}. A missing tone (a settings blob from before it) reads as
-  // 'lighting'. Every setting is the layer's own; groups, hatchCarrier and
-  // circlePatternSegs in the result are keyed by these ids.
+  // centerY}, isolines {id, type, tone, axis, offset, minS, maxS, thr}. A
+  // missing tone (a settings blob from before it) reads as 'lighting'.
+  // Every setting is the layer's own; groups, hatchCarrier,
+  // circlePatternSegs and fills in the result are keyed by these ids.
   const fillPasses = Array.isArray(S.passes) ? S.passes : legacyFillPasses(S);
   const hatchPasses = fillPasses.filter(p => p.type === 'hatch');
   const circlesPasses = fillPasses.filter(p => p.type === 'circles');
@@ -2220,7 +2222,8 @@ function generate(cam, S, shadingBuffer){
      layer id, in the shape its geometry names (docs/shading-types-plan.md
      §5.4): `paths` { pts: Float32Array x,y pairs, starts: Int32Array first
      point of each path, closed: Uint8Array }, `arcs` { pieces } like
-     circlePatternSegs, `dots` { circles | strokes }. No type writes it yet. */
+     circlePatternSegs, `dots` { circles | strokes }. Isolines (7.5) write
+     `paths`. */
   const fills = {};
   for (const circlesPass of circlesPasses){
     const minS = Math.max(1, circlesPass.minS), maxS = Math.max(minS+0.5, circlesPass.maxS);
@@ -2328,6 +2331,118 @@ function generate(cam, S, shadingBuffer){
     // hatch already merges its own per-carrier intervals from both sources
     // (lineVis, further down) — same MIN_SEG*0.5 tolerance, same reasoning.
     if (segs.length) circlePatternSegs[circlesPass.id] = mergeRingPieces(segs, MIN_SEG*0.5);
+  }
+
+  /* 7.5 · isolines — level lines of a world axis on the visible surface
+     (docs/shading-types-plan.md §6). isolines.js finds and chains each
+     level's crossings; this block decides what of every chain segment to
+     keep, and posts the polylines as a `paths` payload in fills[id].
+     - Spacing: Min spacing in paper mm becomes a world-unit level step
+       through this view's own pxPerWorldUnit (1.2), so levels keep their
+       spacing on paper as the view zooms, like every other fill.
+     - Tone (plan §3.3), banded like Hatch/Circles: level k is kept where
+       k % step === 0, step the power of two Hatch derives from brightness —
+       per face in Flat shading, with a cast shadow keeping every level;
+       per point from the buffer in Smooth shading. Tone: uniform keeps
+       every level. Invert shadows doesn't apply (plan §1), nor does the
+       ground: a slice never crosses the level ground plane on the default
+       axis, and on the others it would be straight lines Hatch draws.
+     - Visibility: each segment lies inside its face, so occlude() skips
+       exactly that face, as Hatch does for its carrier pieces. */
+  const isolinesPasses = fillPasses.filter(p => p.type === 'isolines');
+  if (isolinesPasses.length){
+    const faceOK = new Uint8Array(nt);
+    for (let f=0; f<nt; f++){
+      const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
+      faceOK[f] = (front[f] && ok[a] && ok[b] && ok[c]) ? 1 : 0;
+    }
+    const projectWorld = (x, y, z) => projView(
+      V[0]*x+V[4]*y+V[8]*z+V[12], V[1]*x+V[5]*y+V[9]*z+V[13], V[2]*x+V[6]*y+V[10]*z+V[14]);
+    const h = new Float64Array(nv);
+    for (const pass of isolinesPasses){
+      const axis = pass.axis === 'x' ? 0 : pass.axis === 'z' ? 2 : 1;
+      let h0 = Infinity;
+      for (let i=0; i<nv; i++){ h[i] = pos[i*3+axis]; if (h[i] < h0) h0 = h[i]; }
+      const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
+      const offset = Number.isFinite(pass.offset) ? Math.min(1, Math.max(0, pass.offset)) : 0;
+      const thr = castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off
+      const uniform = pass.tone === 'uniform';
+      const stepFor = b => Math.max(1, Math.pow(2, Math.round(Math.log2((minS + b*(maxS-minS))/minS))));
+      const { chains, capped } = isolineChains({ nt, tri, pos, faceNbr: M.faceNbr, faceOK, h, h0,
+        delta: minS / pxPerWorldUnit, offset, project: projectWorld, cap: HATCH_CAP });
+      if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+      // One segment's kept parameter intervals, [u0, u1, …] over [0, 1].
+      const keepFor = (f, k, A, B) => {
+        const x0=A[0], y0=A[1], x1=B[0], y1=B[1];
+        const len = Math.hypot(x1-x0, y1-y0);
+        if (len < 1e-9) return [0, 1];                 // a level through a vertex: pass straight through
+        // What tone can keep here at all, decided before the occlusion query.
+        let split = null;                              // null → keep every visible part
+        if (!uniform){
+          if (smoothH){
+            if (!shadingBuf) return [];                // no buffer — warned once, at the top of generate()
+            split = u => {
+              const b = Math.max(0, sampleShading(shadingBuf.pixels, shadingBuf.w, shadingBuf.h, x0+(x1-x0)*u, y0+(y1-y0)*u).brightness);
+              return b < thr && (k % stepFor(b)) === 0;
+            };
+          } else {
+            const bF = bright[f];
+            if (!(bF < thr && (k % stepFor(bF)) === 0)){
+              // Not kept by brightness: only a cast shadow (always every
+              // level) can still keep parts of it.
+              if (!(castSm && castSm.kept)) return [];
+              const wA = worldOnFace(f, x0, y0, tri, pos, sx, sy, iz, ortho);
+              const wB = worldOnFace(f, x1, y1, tri, pos, sx, sy, iz, ortho);
+              if (!wA || !wB) return [];
+              // exact light-space bounds reject, as Hatch's shadowSplit does
+              const [uA,vA] = castSm.uvOf(wA[0],wA[1],wA[2]), [uB,vB] = castSm.uvOf(wB[0],wB[1],wB[2]);
+              const [bu0,bu1,bv0,bv1] = castSm.bounds;
+              if (Math.max(uA,uB)<bu0 || Math.min(uA,uB)>bu1 || Math.max(vA,vB)<bv0 || Math.min(vA,vB)>bv1) return [];
+              split = u => {
+                const w = worldOnFace(f, x0+(x1-x0)*u, y0+(y1-y0)*u, tri, pos, sx, sy, iz, ortho);
+                return w ? castSm.test(w[0], w[1], w[2], f) : false;
+              };
+            }
+          }
+        }
+        const hid = occlude(x0, y0, A[2], x1, y1, B[2], f, -2);
+        const kept = [];
+        let u = 0;
+        const visible = (ua, ub) => {
+          if (!split){ kept.push(ua, ub); return; }
+          for (const [on, pa, pb] of refineSplits(ua, ub, len, split)) if (on) kept.push(pa, pb);
+        };
+        for (let hi=0; hi<hid.length; hi+=2){
+          if (hid[hi] > u) visible(u, hid[hi]);
+          u = hid[hi+1];
+        }
+        if (u < 1) visible(u, 1);
+        // Bridge sub-pixel gaps (denoise slivers, refinement seams) the way
+        // Hatch merges its per-carrier intervals: under half a MIN_SEG.
+        const gapU = (MIN_SEG*0.5) / len, out = [];
+        for (let q=0; q<kept.length; q+=2){
+          if (out.length && kept[q] - out[out.length-1] <= gapU) out[out.length-1] = Math.max(out[out.length-1], kept[q+1]);
+          else out.push(kept[q], kept[q+1]);
+        }
+        // ...and across a joint: the neighbouring face touches the segment
+        // exactly at its end, which can leave a hidden sliver there, so an
+        // interval stopping within a quarter MIN_SEG of an end is taken to
+        // reach it — two such ends at one joint bridge at most the half
+        // MIN_SEG Hatch bridges across its faces.
+        if (out.length){
+          const endU = (MIN_SEG*0.25) / len;
+          if (out[0] <= endU) out[0] = 0;
+          if (out[out.length-1] >= 1 - endU) out[out.length-1] = 1;
+        }
+        return out;
+      };
+      const polys = [];
+      for (const ch of chains){
+        const keeps = ch.faces.map((f, i) => keepFor(f, ch.k, ch.pts[i], ch.pts[i+1]));
+        for (const p of assembleChain(ch.pts, ch.closed, keeps, MIN_SEG)) polys.push(p);
+      }
+      if (polys.length) fills[pass.id] = packPaths(polys);
+    }
   }
 
   /* 8 · hatching */

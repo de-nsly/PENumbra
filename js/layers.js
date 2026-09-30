@@ -134,6 +134,19 @@ export const LAYER_TYPES = {
     { key:'centerX',    label:'Center X',    paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
     { key:'centerY',    label:'Center Y',    paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
   ]},
+  // Level lines of a world axis on the surface — parallel slices, like
+  // height lines (docs/shading-types-plan.md §6; the worker's isolines.js).
+  // Offset shifts every level by a fraction of Min spacing, which moves a
+  // level off a flat face lying exactly on it.
+  isolines: { kind:'fill', name:'Isolines', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    { key:'axis',       label:'Axis', kind:'select', def:'y',
+      options:[{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }] },
+    { key:'offset',     label:'Offset',      min:0,   max:1,  step:0.01, def:0,    unit:'',   decimals:2 },
+    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:4,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    { key:'threshold',  label:'Below',       min:0.01, max:1, step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
+  ]},
 };
 export const FILL_TYPES = Object.keys(LAYER_TYPES).filter(t => LAYER_TYPES[t].kind === 'fill');
 

@@ -125,8 +125,10 @@ you're editing first.
      shading-buffer sampling.
    - `dedup.js` — collinear-overlap cleanup (`dedupCollinear`), higher-layer coverage subtraction
      (`subtractCovered`), and crease-junction arm pairing (`pairJunctionArms`).
+   - `isolines.js` — the Isolines fill type's geometry: each level's crossings of the surface, chained
+     exactly through the mesh (`M.faceNbr`), and the assembly of kept stretches into polylines.
    - `solver.js` — `generate()`/`generateRawEdges()` (the actual HLR solve) and the `self.onmessage`
-     dispatcher; composes the four modules above.
+     dispatcher; composes the modules above.
 
 **Worker message protocol** (dispatched in `scene-io.js`'s `worker.onmessage`, handled in the worker's own
 `self.onmessage`): `load`/`demo` (parse STL/OBJ, build mesh, reply `loaded`) -> `generate` (run the HLR
@@ -168,8 +170,8 @@ selects, checkboxes, `showIf`), which also drives the row's controls and the wor
 from the type plus the layer's number among its type (`layerName`), never stored. The instance is the
 state; the Lines-tab rows (`layerEls`, `layer-rows.js`) are a view of it. `texture` is an ordered stack of
 filter entries typed by `TEXTURE_FILTERS`; an empty stack is no texture. Every layer applies its own —
-a type's `geometry` (`paths` for edge layers, `lines` hatch, `arcs` circles) decides which filters it
-can hold; edge layers are chained into `{pts, closed}` pieces first (`silhouettePieces`/`contourPieces`/
+a type's `geometry` (`paths` for edge layers and Isolines, `lines` hatch, `arcs` circles) decides which
+filters it can hold; edge layers are chained into `{pts, closed}` pieces first (`silhouettePieces`/`contourPieces`/
 `creasePieces`, `chain.js`), see `docs/refactor-plan.md` §10. Order is the drawing-priority hierarchy:
 higher entries win ink-avoidance against lower ones, and the array is walked in reverse when painting so
 the highest-priority layer ends up on top. Toggling any single layer can change what survives in every
