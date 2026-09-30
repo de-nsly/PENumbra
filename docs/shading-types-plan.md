@@ -346,6 +346,34 @@ don't change.
 
 ## 5. Phase 0 — groundwork (output-neutral)
 
+**DONE 2026-09-30**, one commit per step, `verify-golden` identical after each. What differs from the
+spec below, and how each step was checked beyond the goldens:
+- **5.2** A select renders as a `.projRow` segmented toggle (the Perspective/Orthographic look, the
+  shared `positionSegPill`), not `.modeToggle`, which is the icon-tab bar. Each control sits in a plain
+  wrapper that `showIf` hides, because `hidden` on a `.ctl` (display:grid) wouldn't take effect. Every
+  control has a uniform `sync()`. A scratch check of the loader passed: defaults, valid values, bad
+  values, the slider clamp unchanged, `showIf`.
+- **5.3** Checked against HEAD's hand-written `fillPasses` over 80 random configurations (layer values,
+  Soft shadows, three paper sizes, both orientations, two scenes): identical descriptors.
+- **5.4** `renderResult` dispatches on `geometry`, with each existing branch's conditions kept exactly.
+  `pathsFromPayload` (in `fill-emit.js`) decodes the `paths` payload. `rescaleCirclesCentres` became
+  `rescaleFillCentres`, and the gizmo and rescale use `layerCentreKeys`.
+- **5.5** Probe API as built: `modelProbe` / `modelShadowed` / `groundProbe` (null where the model
+  covers the ground, `NO_GROUND` where the ray misses the plane) / `groundShadowed` / `groundPageBounds`,
+  hoisted out of the per-pass loop. Beyond the Flat-shading goldens, HEAD's worker (via the harness's
+  `workerDir`) was compared with the new one under **Smooth shading with a synthetic buffer**: 6
+  configurations × 2 scenes, 12/12 identical.
+- **5.6** `tone` is the first setting of Hatch and Circles. Max spacing and Below are hidden while
+  uniform. A visual check with Ground shadow and Invert confirmed the model surface stays fully filled
+  and only the ground inverts. The fixtures gained uniform Hatch (`f3`) and Circles (`f4`) layers, and
+  their goldens were captured in their own commit: all old per-layer entries identical, only the
+  per-view `_all` coverage totals grew.
+
+Browser-only, left for the user's checklist: the new setting controls and `showIf`, the render
+dispatch, the gizmo, and the "Fill cap" label.
+
+The spec as written before the work:
+
 Each step is its own commit, each ending with `verify-golden` identical, including the §4 coverage.
 
 ### 5.1 Golden coverage
