@@ -278,6 +278,28 @@ export function buildMesh(input){
     }
   }
 
+  // Face → the neighbour across each of its own three edges: faceNbr[t*3+j]
+  // is the face across edge j (tri[t*3+j] → tri[t*3+(j+1)%3]), or -1 across
+  // a boundary or non-manifold edge — the same two-faces-only rule as
+  // faceAdjList, which knows a face's neighbours but not which edge each is
+  // across. Read by the isoline chaining (isolines.js), which walks a level
+  // from face to face through the edge it crosses.
+  const faceNbr = new Int32Array(nt * 3).fill(-1);
+  const localEdge = (t, a, b) => {
+    for (let j = 0; j < 3; j++){
+      const u = tri[t*3+j], v = tri[t*3+(j+1)%3];
+      if ((u === a && v === b) || (u === b && v === a)) return j;
+    }
+    return -1;
+  };
+  for (let e = 0; e < et0.length; e++){
+    const t0 = et0[e], t1 = et1[e];
+    if (t0 < 0 || t1 < 0) continue;
+    const j0 = localEdge(t0, ea[e], eb[e]), j1 = localEdge(t1, ea[e], eb[e]);
+    if (j0 >= 0) faceNbr[t0*3+j0] = t1;
+    if (j1 >= 0) faceNbr[t1*3+j1] = t0;
+  }
+
   // Per-corner smooth normals — see computeCornerNormals's own comment for
   // why this is a separate, re-runnable function rather than inline here.
   const cn = computeCornerNormals(nv, nt, tri, pos, fn, ea, eb, et0, et1, eang, DEFAULT_HARD_EDGE_DEG);
@@ -302,7 +324,7 @@ export function buildMesh(input){
     ea: new Uint32Array(ea), eb: new Uint32Array(eb),
     et0: new Int32Array(et0), et1: new Int32Array(et1),
     eang: new Float32Array(eang),
-    faceAdjStart, faceAdjList,
+    faceAdjStart, faceAdjList, faceNbr,
     curvePos, nce, curveEA, curveEB,
     curveChains: null,                 // buildEdgeChains over the curve segments — set by solver.js at load
     stats: { trisIn: nIn, tris: nt, verts: nv, boundary, nonManifold, flips, reoriented, shells: nComp, curveSegs: nce },

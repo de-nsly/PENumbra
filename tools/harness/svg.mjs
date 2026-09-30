@@ -16,8 +16,10 @@
 
    A Circles layer (m.circlePatternSegs) goes through fill-emit.js's
    appendArcLayerD — the function renderResult calls — with an empty
-   texture stack; a Hatch layer's segments come out one subpath each, which
-   is what renderResult writes for an empty stack too.
+   texture stack; a newer fill type's `paths` payload (m.fills) through
+   pathsFromPayload + appendPolylineD, the same pair; a Hatch layer's
+   segments come out one subpath each, which is what renderResult writes
+   for an empty stack too.
    ================================================================ */
 import './app-env.mjs';   // first: the app modules need its globals at import time
 import {
@@ -25,9 +27,9 @@ import {
   chainSegments, mergeAdjacentTouching, mergeCreaseScreenSpace, buildChainedPathD,
   SIMPLIFY_COLLINEAR_TOL, SIMPLIFY_FOLDBACK_TOL, trimTipFoldback,
   trimContourFoldbacks, dropRedundantContourSlivers,
-  appendContourPathD, appendCreasePathD,
+  appendContourPathD, appendCreasePathD, appendPolylineD,
 } from '../../js/chain.js';
-import { appendArcLayerD } from '../../js/fill-emit.js';
+import { appendArcLayerD, pathsFromPayload } from '../../js/fill-emit.js';
 import { LAYER_TYPES } from '../../js/layers.js';
 export {
   chainByRun, mergeContourRunSplits, splitSelfTouching, simplifyCollinear,
@@ -51,6 +53,15 @@ export function layerPathD(m, key, { mmToPx = 1, mode = 'chained' } = {}){
     // nothing chained in between.
     const d = [];
     appendArcLayerD(d, arcs, [], { geometry: LAYER_TYPES.circles.geometry, mmToPx }, null);
+    return d.join(' ');
+  }
+  const fill = m.fills && m.fills[key];
+  if (fill && fill.pts){
+    // A newer fill type's `paths` payload (Isolines): already whole
+    // polylines from the worker, emitted one subpath each as renderResult
+    // does for an empty texture stack. No 'raw' form either.
+    const d = [];
+    for (const { pts, closed } of pathsFromPayload(fill)) appendPolylineD(d, pts, closed, null);
     return d.join(' ');
   }
   const segs = m.groups[key];

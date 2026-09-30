@@ -2119,6 +2119,79 @@ function generate(cam, S, shadingBuffer){
     groundShadowed = w => sharedShadowMap.test(w[0], w[1], w[2], -1);
   }
 
+  // The fill layers' output cap — user-configurable (see the Fill cap
+  // slider, id hatchCap), read by Hatch (8) and Isolines (7.5): higher allows
+  // denser fills before they get cut off, at the cost of a slower solve;
+  // shadows the module-level default, which stays as the fallback for
+  // stale/older saved settings blobs that arrive without it
+  const HATCH_CAP = (S.hatch && Number.isFinite(S.hatch.cap) && S.hatch.cap > 0)
+    ? S.hatch.cap : HATCH_CAP_DEFAULT;
+  /* Interval recursion (optimization 3 — replaces uniform marching):
+     sample both ends of a span plus its midpoint, and only recurse into
+     whichever half(s) disagree — a boundary crossing is found in O(log)
+     samples instead of marching every fixed step along the whole span.
+     A uniformly lit or uniformly shadowed run (the common case for
+     anything much bigger than a few pixels) now costs 3 samples total,
+     independent of its length on screen, instead of one sample every 2px.
+     Once a crossing IS found, recursion converges to the exact same
+     sub-pixel precision the old fixed 7-step bisection did: CUT_PX
+     matches it exactly (SHADOW_STEP_PX / 2^7).
+
+     SEED_PX is the recursion's starting sample pitch — the gap within
+     which a real crossing could still hide undetected between two probes
+     that happen to agree. It's set equal to SHADOW_STEP_PX, the exact
+     pitch the old fixed uniform march used everywhere, unconditionally —
+     so the detection floor here is IDENTICAL to what shipped before any
+     of this optimization work, not an approximation of it. (An earlier
+     version of this tried to go coarser almost everywhere and only drop
+     to this fine pitch where a local occluder-density probe guessed the
+     geometry was "busy enough" to need it — that guess missed real detail
+     on moderately-but-not-extremely dense geometry, like evenly-spaced
+     balcony balusters, so it's gone: the recursion's speed win over the
+     old uniform march comes entirely from skipping REDUNDANT samples
+     within a run once its endpoints already agree, never from sampling
+     more sparsely than the old floor to begin with.) */
+  const SHADOW_STEP_PX = 2.0, CUT_PX = SHADOW_STEP_PX / 128;
+  const SEED_PX = SHADOW_STEP_PX;
+  /* The refinement itself, shared by Hatch's shadowSplit and bufferSplit (8)
+     and the Isolines' tone split (7.5):
+     sample testAt(u) at SEED_PX pitch over [u0,u1] (pxPerU screen px per
+     unit of u), then bisect only between neighbours that disagree until
+     the crossing is located to within CUT_PX. Returns [state, ua, ub]
+     pieces with adjacent same-state pieces already coalesced. */
+  const refineSplits = (u0, u1, pxPerU, testAt) => {
+    const parts = [];
+    const recurse = (loU, loS, hiU, hiS) => {
+      if (loS === hiS){ parts.push([loS, loU, hiU]); return; }
+      if ((hiU-loU)*pxPerU <= CUT_PX){                  // converged — resolve the crossing here
+        const cut=(loU+hiU)/2;
+        parts.push([loS, loU, cut]); parts.push([hiS, cut, hiU]);
+        return;
+      }
+      const midU=(loU+hiU)/2, midS=testAt(midU);
+      recurse(loU, loS, midU, midS);
+      recurse(midU, midS, hiU, hiS);
+    };
+    const spanPix = pxPerU*(u1-u0);
+    const nSeed = Math.max(1, Math.ceil(spanPix / SEED_PX));
+    let prevU=u0, prevS=testAt(u0);
+    for (let i=1;i<=nSeed;i++){
+      const u = u0 + (u1-u0)*i/nSeed;
+      const s = testAt(u);
+      recurse(prevU, prevS, u, s);
+      prevU=u; prevS=s;
+    }
+    // coalesce adjacent same-state leaves — seed-cell boundaries where
+    // both sides happen to agree don't need to stay as separate pieces
+    const merged=[];
+    for (const p of parts){
+      const last = merged[merged.length-1];
+      if (last && last[0]===p[0] && Math.abs(last[2]-p[1])<1e-9) last[2]=p[2];
+      else merged.push(p.slice());
+    }
+    return merged;
+  };
+
   /* 7 · circles pattern — one pass per Circles layer, each drawing BOTH a
      ground-plane ring set (gated by the Ground shadow checkbox) and a
      model-surface ring set (gated by Cast shadows / Soft shadows, or the
@@ -2273,12 +2346,6 @@ function generate(cam, S, shadingBuffer){
     // the top of the pass loop below and read by the carrier walk and by the
     // closures defined here, which all run inside that loop.
     let minS = 1, maxS = 1.5;
-    // user-configurable (see the Fill cap slider, id hatchCap) — higher allows denser
-    // hatching before it gets cut off, at the cost of a slower solve; shadows
-    // the module-level default, which stays as the fallback for stale/older
-    // saved settings blobs that arrive without it
-    const HATCH_CAP = (S.hatch && Number.isFinite(S.hatch.cap) && S.hatch.cap > 0)
-      ? S.hatch.cap : HATCH_CAP_DEFAULT;
 
     /* shadow setup (stage 2): the light-space occlusion map is built once per
        generate, only when the toggle is on — with it off, every line below is
@@ -2336,70 +2403,6 @@ function generate(cam, S, shadingBuffer){
       const result = w ? sm.test(w[0], w[1], w[2], f) : false;
       fc.set(key, result);
       return result;
-    };
-    /* Interval recursion (optimization 3 — replaces uniform marching):
-       sample both ends of a span plus its midpoint, and only recurse into
-       whichever half(s) disagree — a boundary crossing is found in O(log)
-       samples instead of marching every fixed step along the whole span.
-       A uniformly lit or uniformly shadowed run (the common case for
-       anything much bigger than a few pixels) now costs 3 samples total,
-       independent of its length on screen, instead of one sample every 2px.
-       Once a crossing IS found, recursion converges to the exact same
-       sub-pixel precision the old fixed 7-step bisection did: CUT_PX
-       matches it exactly (SHADOW_STEP_PX / 2^7).
-
-       SEED_PX is the recursion's starting sample pitch — the gap within
-       which a real crossing could still hide undetected between two probes
-       that happen to agree. It's set equal to SHADOW_STEP_PX, the exact
-       pitch the old fixed uniform march used everywhere, unconditionally —
-       so the detection floor here is IDENTICAL to what shipped before any
-       of this optimization work, not an approximation of it. (An earlier
-       version of this tried to go coarser almost everywhere and only drop
-       to this fine pitch where a local occluder-density probe guessed the
-       geometry was "busy enough" to need it — that guess missed real detail
-       on moderately-but-not-extremely dense geometry, like evenly-spaced
-       balcony balusters, so it's gone: the recursion's speed win over the
-       old uniform march comes entirely from skipping REDUNDANT samples
-       within a run once its endpoints already agree, never from sampling
-       more sparsely than the old floor to begin with.) */
-    const SHADOW_STEP_PX = 2.0, CUT_PX = SHADOW_STEP_PX / 128;
-    const SEED_PX = SHADOW_STEP_PX;
-    /* The refinement itself, shared by shadowSplit and bufferSplit below:
-       sample testAt(u) at SEED_PX pitch over [u0,u1] (pxPerU screen px per
-       unit of u), then bisect only between neighbours that disagree until
-       the crossing is located to within CUT_PX. Returns [state, ua, ub]
-       pieces with adjacent same-state pieces already coalesced. */
-    const refineSplits = (u0, u1, pxPerU, testAt) => {
-      const parts = [];
-      const recurse = (loU, loS, hiU, hiS) => {
-        if (loS === hiS){ parts.push([loS, loU, hiU]); return; }
-        if ((hiU-loU)*pxPerU <= CUT_PX){                  // converged — resolve the crossing here
-          const cut=(loU+hiU)/2;
-          parts.push([loS, loU, cut]); parts.push([hiS, cut, hiU]);
-          return;
-        }
-        const midU=(loU+hiU)/2, midS=testAt(midU);
-        recurse(loU, loS, midU, midS);
-        recurse(midU, midS, hiU, hiS);
-      };
-      const spanPix = pxPerU*(u1-u0);
-      const nSeed = Math.max(1, Math.ceil(spanPix / SEED_PX));
-      let prevU=u0, prevS=testAt(u0);
-      for (let i=1;i<=nSeed;i++){
-        const u = u0 + (u1-u0)*i/nSeed;
-        const s = testAt(u);
-        recurse(prevU, prevS, u, s);
-        prevU=u; prevS=s;
-      }
-      // coalesce adjacent same-state leaves — seed-cell boundaries where
-      // both sides happen to agree don't need to stay as separate pieces
-      const merged=[];
-      for (const p of parts){
-        const last = merged[merged.length-1];
-        if (last && last[0]===p[0] && Math.abs(last[2]-p[1])<1e-9) last[2]=p[2];
-        else merged.push(p.slice());
-      }
-      return merged;
     };
     const shadowSplit = (f, x0,y0,x1,y1, u0,u1) => {
       const pxPerU = Math.hypot(x1-x0, y1-y0);

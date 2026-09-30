@@ -64,8 +64,10 @@ if (!fillIds.length){ console.error('no enabled fill layers in ' + pen); process
 const views = [{ name: 'scene', theta: app.orbit.theta, phi: app.orbit.phi,
                  pole: app.orbit.exactPole, ortho: !!app.scene.camera.ortho }, ...VIEWS];
 
-// A layer's element count: hatch segments from the worker, circle arcs as pieces.
+// A layer's element count: hatch segments from the worker, circle arcs as
+// pieces, a `paths` payload (Isolines) as polylines.
 const elements = (m, k) => (m.circlePatternSegs && m.circlePatternSegs[k]) ? m.circlePatternSegs[k].length
+  : (m.fills && m.fills[k] && m.fills[k].starts) ? m.fills[k].starts.length
   : (m.groups[k] ? m.groups[k].length/4 : 0);
 
 const out = { scene: pen, vp: DEFAULT_VIEWPORT, fills: fillIds, views: {} };
@@ -85,9 +87,12 @@ for (const cfg of CONFIGS){
       rec[k] = { hash: createHash('sha1').update(d).digest('hex').slice(0, 12),
                  segs: elements(m, k), len: +pathDLength(d).toFixed(4), cov: coverageCells(segs).size };
     }
-    // Hitting the hatch cap changes what the layers hold; recorded so a
-    // change that only moves the cap point still shows up.
-    rec._all = { hash: m.counts.hatchCapped ? 'capped' : '-', segs: 0, len: 0, cov: coverageCells(everything).size };
+    // Hitting the fill cap changes what the layers hold; recorded so a
+    // change that only moves the cap point still shows up. ('capped' is
+    // Hatch's own flag, the record's original meaning; a layer of another
+    // type that capped adds its id.)
+    const capped = [m.counts.hatchCapped ? 'capped' : '', ...Object.keys(m.counts.fillCapped || {})].filter(Boolean);
+    rec._all = { hash: capped.length ? capped.join('+') : '-', segs: 0, len: 0, cov: coverageCells(everything).size };
     out.views[cfg.name + '|' + v.name] = rec;
     process.stdout.write('.');
   }

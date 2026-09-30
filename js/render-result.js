@@ -167,7 +167,10 @@ export function renderResult(m){
   lastLiveStats = {
     segments: pathStats.segments, paths: pathStats.paths, closedPaths: pathStats.closedPaths,
     rawLenByLayer, ms: m.ms,
-    hatchCapped: m.counts.hatchCapped, shadowCapped: m.counts.shadowCapped,
+    // Any fill layer that hit the Fill cap: Hatch's shared flag, or a newer
+    // type's own (counts.fillCapped, keyed by layer id).
+    fillCapped: !!m.counts.hatchCapped || Object.keys(m.counts.fillCapped || {}).length > 0,
+    shadowCapped: m.counts.shadowCapped,
   };
   refreshStatusR();
 }
@@ -207,6 +210,6 @@ export function refreshStatusR(){
     $('statusR').textContent = s.segments.toLocaleString() + ' segments · ' +
       s.paths.toLocaleString() + ' paths (' + s.closedPaths.toLocaleString() + ' closed) · ' +
       lenMm.toLocaleString(undefined, {maximumFractionDigits:0}) + ' mm · ' + s.ms + ' ms' +
-      (s.hatchCapped ? ' · hatch capped' : '') + (s.shadowCapped ? ' · shadow budget hit (partial)' : '');
+      (s.fillCapped ? ' · fill capped' : '') + (s.shadowCapped ? ' · shadow budget hit (partial)' : '');
   }
 }
