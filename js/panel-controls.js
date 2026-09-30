@@ -11,7 +11,7 @@ import { HATCH_CAP_PRESETS, SETTINGS, SHADOW_BUDGET_PRESETS, formatValue, settin
 import { camera, lightVec, modelMesh, modelPivot, syncGroundCatcher, syncShadowCasting, updateLight, updateLightGizmo, updateModelRotation, vp } from './viewport/viewport3d.js';
 import { clearActiveView } from './viewport/saved-views.js';
 import { captureShadingBuffer } from './viewport/shading-capture.js';
-import { isLayerOn, layerType, layers } from './layers.js';
+import { isLayerOn, layerCentreKeys, layerType, layers } from './layers.js';
 import { computePaperLayout } from './paper-layout.js';
 import { syncFillRowRanges, syncFillRowSoftState } from './layer-rows.js';
 import { updateTextureGizmo } from './paper-preview.js';
@@ -363,27 +363,29 @@ export function syncLineLayerUI(){
   $('creaseDegCtl').classList.toggle('ctlDisabled', !creaseOn);
   $('curveSurfTolCtl').classList.toggle('ctlDisabled', !(isLayerOn('kv') || isLayerOn('kh')));
 }
-// A circles layer's Center X/Y are offsets from the page's own center, so
-// the natural range is exactly half the page in each direction: reaching a
-// slider's max/min lands exactly on the page edge, never beyond it. When the
-// page size or orientation actually changes, each centre is reapplied as a
-// fraction of the page's half-width/half-height (tracked via the last-seen
-// paperW/paperH below), so a point 30% of the way to the edge stays 30% of
-// the way to the edge on the new page — rescaling both up and down, not just
-// clamping. 0,0 is the page centre by definition, so there is nothing to
-// default away from. Called from renderPaper; the row sliders' own ranges
-// are refreshed by syncFillRowRanges (layer-rows.js).
+// A fill layer's page centre (its paperHalf settings — Circles' Center X/Y)
+// is an offset from the page's own center, so the natural range is exactly
+// half the page in each direction: reaching a slider's max/min lands exactly
+// on the page edge, never beyond it. When the page size or orientation
+// actually changes, each centre is reapplied as a fraction of the page's
+// half-width/half-height (tracked via the last-seen paperW/paperH below), so
+// a point 30% of the way to the edge stays 30% of the way to the edge on the
+// new page — rescaling both up and down, not just clamping. 0,0 is the page
+// centre by definition, so there is nothing to default away from. Called
+// from renderPaper; the row sliders' own ranges are refreshed by
+// syncFillRowRanges (layer-rows.js).
 let lastPaperW = null, lastPaperH = null;
-export function rescaleCirclesCentres(){
+export function rescaleFillCentres(){
   const layout = computePaperLayout();
   if (!layout) return;
   if (lastPaperW !== null && (lastPaperW !== layout.paperW || lastPaperH !== layout.paperH)){
     const kx = lastPaperW > 0 ? layout.paperW/lastPaperW : 1;
     const ky = lastPaperH > 0 ? layout.paperH/lastPaperH : 1;
     for (const L of layers){
-      if (L.type !== 'circles') continue;
-      L.centerX *= kx;
-      L.centerY *= ky;
+      const keys = layerCentreKeys(L);
+      if (!keys) continue;
+      L[keys.x] *= kx;
+      L[keys.y] *= ky;
     }
   }
   lastPaperW = layout.paperW; lastPaperH = layout.paperH;

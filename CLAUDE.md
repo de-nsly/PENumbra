@@ -132,8 +132,9 @@ solve, reply `result`) -> `recomputeSmoothAngle`, `debugRawEdges`, `testShadingS
 recompute/debug paths. The worker keeps mesh state in a module-level `M`, rebuilt only on `load`/`demo`.
 The `generate` settings (`gatherSettings`, `panel-controls.js`) carry the edge layers as `layerOn` and the
 fill layers as `passes`, one descriptor per enabled fill layer in layer order (`fillPasses`), each with
-that layer's own angle/spacing/threshold/centre; the result's `groups`, `hatchCarrier` and
-`circlePatternSegs` are keyed by layer id.
+that layer's own angle/spacing/threshold/centre, built from its type's settings schema; the result's
+`groups`, `hatchCarrier` and `circlePatternSegs` are keyed by layer id, and so is `fills`, where every
+fill type after Hatch and Circles posts its output (`renderResult` dispatches on the type's `geometry`).
 
 **HLR pipeline** (inside the worker, see `generate()`): build mesh + adjacency -> compute a shadow map for
 soft-shadow sampling -> per-face/per-edge visibility via ray occlusion (`occlude`, `buildShadowMap`) ->

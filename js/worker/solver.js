@@ -2060,6 +2060,12 @@ function generate(cam, S, shadingBuffer){
      true, matching the same override-only treatment. */
   // One entry per circles pass that produced arcs, keyed by its layer id.
   const circlePatternSegs = {};
+  /* Every fill type after Hatch and Circles posts its output here, keyed by
+     layer id, in the shape its geometry names (docs/shading-types-plan.md
+     §5.4): `paths` { pts: Float32Array x,y pairs, starts: Int32Array first
+     point of each path, closed: Uint8Array }, `arcs` { pieces } like
+     circlePatternSegs, `dots` { circles | strokes }. No type writes it yet. */
+  const fills = {};
   for (const circlesPass of circlesPasses){
     const minS = Math.max(1, circlesPass.minS), maxS = Math.max(minS+0.5, circlesPass.maxS);
     // See SHADOW_ONLY_THR/castOnly at the top of generate() — automates
@@ -2877,8 +2883,12 @@ function generate(cam, S, shadingBuffer){
     debugPreDedupIvOut = new Float32Array(debugPreDedupIv);
     transfer.push(debugPreDedupSoOut.buffer, debugPreDedupIvOut.buffer);
   }
+  // fills' typed arrays are built fresh for this result and never reused
+  // here, so a plain transfer (no "copy, don't transfer" slice) is safe.
+  for (const k in fills) for (const v of Object.values(fills[k]))
+    if (ArrayBuffer.isView(v)) transfer.push(v.buffer);
   post({ type:'result', groups:out, runIds:outRunIds, seqs:outSeqs, hatchCarrier:outCarrier, w:W, h:H, counts, ms: Date.now()-t0ms,
-    circlePatternSegs, debugPreDedupSo: debugPreDedupSoOut, debugPreDedupIv: debugPreDedupIvOut }, transfer);
+    circlePatternSegs, fills, debugPreDedupSo: debugPreDedupSoOut, debugPreDedupIv: debugPreDedupIvOut }, transfer);
 }
 
 /* ---------------- debug: raw edges (crease-angle filtered only) ----------------

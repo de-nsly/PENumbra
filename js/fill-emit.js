@@ -5,10 +5,26 @@
    `d` tokens. Pure (no DOM, no module state), so renderResult and
    tools/harness/svg.mjs call the very same code — the harness renders a
    layer exactly as the app does, rather than keeping its own copy.
-   Today: arcs (the Circles layer). docs/shading-types-plan.md §5.4 adds
-   the new fill types' `paths` and `dots` output here too.
+   Arcs (Circles), and the decoder for the `paths` payload the new fill
+   types post in the result's `fills` (docs/shading-types-plan.md §5.4);
+   `dots` join with Stipple.
    ================================================================ */
 import { appendTexturedPolylinesD, applyTextureStack, arcToBezierSegments } from './hatch-texture.js';
+
+// A `paths` payload ({ pts: x,y pairs, starts: each path's first point,
+// closed: one flag per path }) → the {pts:[[x,y],…], closed} pieces the
+// edge layers' texture filters and appendPolylineD take. Null → [].
+export function pathsFromPayload(p){
+  if (!p) return [];
+  const out = [], n = p.pts.length / 2;
+  for (let i = 0; i < p.starts.length; i++){
+    const a = p.starts[i], b = i + 1 < p.starts.length ? p.starts[i+1] : n;
+    const pts = [];
+    for (let k = a; k < b; k++) pts.push([p.pts[k*2], p.pts[k*2+1]]);
+    out.push({ pts, closed: !!p.closed[i] });
+  }
+  return out;
+}
 
 // A layer of circle arcs ({cx, cy, radius, u0, u1, …} pieces, u in turns):
 // appends its d tokens, and counts every emitted subpath into pathStats when

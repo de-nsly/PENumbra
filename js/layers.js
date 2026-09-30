@@ -155,6 +155,14 @@ export function newFillLayer(type, id, over){
   for (const s of T.settings) L[s.key] = s.def;
   return Object.assign(L, over);
 }
+// The layer's page-centre settings — its paperHalf 'w' and 'h' pair, which
+// the centre gizmo drags and a paper change rescales — as { x, y } keys,
+// or null for a type without one.
+export function layerCentreKeys(L){
+  const s = layerType(L).settings || [];
+  const x = s.find(p => p.paperHalf === 'w'), y = s.find(p => p.paperHalf === 'h');
+  return x && y ? { x: x.key, y: y.key } : null;
+}
 // A select or checkbox setting — a value that is not a number.
 function isChoiceSetting(spec){ return spec.kind === 'select' || spec.kind === 'checkbox'; }
 // Whether a setting's row is shown for this layer (its showIf, if any).

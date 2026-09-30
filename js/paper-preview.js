@@ -16,20 +16,23 @@
    viewport to fit) lives in layout-model.js.
    ================================================================ */
 import { $, onMiddleDblClick, svgEl } from './main.js';
-import { layerType, layers } from './layers.js';
+import { layerCentreKeys, layerType, layers } from './layers.js';
 import { baseSheetSize, computePaperLayout } from './paper-layout.js';
 import { selectedFillLayerId, syncFillRowValues } from './layer-rows.js';
 import { computeLayoutPaperDims } from './layout/layout-model.js';
 import { selectedBlocks, updateSelectionOverlay } from './layout/layout-interaction.js';
 import { activeTab, markStale } from './panel-controls.js';
 
-// The circles layer the centre gizmo belongs to: the selected fill layer in
-// the Lines tab, and only that one — with nothing selected there is no layer
-// the gizmo would be dragging, so it stays hidden. Whether that layer is
-// currently drawing doesn't matter: its centre is worth placing before
-// switching it on.
-function gizmoCirclesLayer(){
-  return layers.find(L => L.type === 'circles' && L.id === selectedFillLayerId()) || null;
+// The layer the centre gizmo belongs to: the selected fill layer in the
+// Lines tab, and only that one, when its type has a page centre
+// (layerCentreKeys — Circles' Center X/Y) — with nothing selected there is
+// no layer the gizmo would be dragging, so it stays hidden. Whether that
+// layer is currently drawing doesn't matter: its centre is worth placing
+// before switching it on. Returns { L, keys } or null.
+function gizmoLayer(){
+  const L = layers.find(e => e.id === selectedFillLayerId());
+  const keys = L && layerCentreKeys(L);
+  return keys ? { L, keys } : null;
 }
 
 const paperPane = $('paperPane');
@@ -230,13 +233,13 @@ export function updateTextureGizmo(){
   // redrawn here, before any of the gizmo's own early returns below.
   updateRuler();
   drawPathEndpointMarkers();
-  // The gizmo drags the centre of the selected circles layer
-  // (gizmoCirclesLayer) — that is also what makes it appear at all.
-  const L = gizmoCirclesLayer();
-  if (activeTab !== 'preview' || !L) return;
+  // The gizmo drags the centre of the selected layer (gizmoLayer) — that is
+  // also what makes it appear at all.
+  const g = gizmoLayer();
+  if (activeTab !== 'preview' || !g) return;
   const layout = computePaperLayout();
   if (!layout) return;
-  const pos = previewMmToScreen(layout.paperW/2 + L.centerX, layout.paperH/2 + L.centerY);
+  const pos = previewMmToScreen(layout.paperW/2 + g.L[g.keys.x], layout.paperH/2 + g.L[g.keys.y]);
   if (!pos) return;
   const [gx, gy] = pos;
   const c = svgEl('circle');
@@ -483,12 +486,13 @@ export function initPaperPreview(){
     if (!layout) return;
     const mm = screenToPreviewMm(e.clientX, e.clientY);
     if (!mm) return;
-    const L = gizmoCirclesLayer();
-    if (!L) return;
+    const g = gizmoLayer();
+    if (!g) return;
+    const L = g.L;
     // Clamped to the page, the same range that layer's own Center sliders
     // have (half the page either way from its centre).
-    L.centerX = Math.min(layout.paperW/2, Math.max(-layout.paperW/2, mm[0] - layout.paperW/2));
-    L.centerY = Math.min(layout.paperH/2, Math.max(-layout.paperH/2, mm[1] - layout.paperH/2));
+    L[g.keys.x] = Math.min(layout.paperW/2, Math.max(-layout.paperW/2, mm[0] - layout.paperW/2));
+    L[g.keys.y] = Math.min(layout.paperH/2, Math.max(-layout.paperH/2, mm[1] - layout.paperH/2));
     // Push the new values into that row's sliders and re-solve — markStale's
     // own debounce means the actual regenerate naturally only fires once the
     // drag settles, not on every pointermove.

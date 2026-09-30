@@ -3,11 +3,13 @@
    renderResult() is what the app does with a finished solve: it rebuilds
    #plot from scratch, one <g id="g_<layerId>"> per layer in REVERSE
    layer order (so the highest-priority layer paints last, on top),
-   each holding one <path>. Which builder turns a layer's flat segments
-   into that path is its type's `chain` (LAYER_TYPES in layers.js):
-   contour, silhouette and crease are chained into pieces by chain.js; a
-   fill layer's are the worker's own. Either way they then go through the
-   layer's texture stack (hatch-texture.js). Paper transform,
+   each holding one <path>. Which builder turns a layer's worker output
+   into that path is its type's `geometry` (LAYER_TYPES in layers.js), and
+   for an edge layer its `chain`: contour, silhouette and crease are chained
+   into pieces by chain.js; a fill layer's are the worker's own (Hatch's
+   segments, Circles' arcs, the newer types' m.fills payload). Either way
+   they then go through the layer's texture stack (hatch-texture.js,
+   fill-emit.js). Paper transform,
    pen styling and the pan/zoom fit are then re-applied by renderPaper()
    and applyLayerStyle().
    refreshStatusR() is the bottom-right stats readout for whichever tab
@@ -18,7 +20,7 @@ import { $, dashOnFraction, svgEl } from './main.js';
 import { layerById, layerType, layers } from './layers.js';
 import { appendPolylineD, contourPieces, creasePieces, silhouettePieces } from './chain.js';
 import { appendTexturedPolylinesD, applyTextureStack, hatchFamilyAngleDeg } from './hatch-texture.js';
-import { appendArcLayerD } from './fill-emit.js';
+import { appendArcLayerD, pathsFromPayload } from './fill-emit.js';
 import { activeTab, generateFinished } from './panel-controls.js';
 import { computeLayoutStats } from './layout/layout-model.js';
 import { resetPaperViewFit } from './paper-preview.js';
@@ -90,11 +92,16 @@ export function renderResult(m){
   // priority layer (Silhouette, first) must end up LAST in the SVG so it
   // paints on top, and the lowest (Circles, last) paints first/underneath
   // everything else.
+  // Which branch builds a layer is its type's geometry (LAYER_TYPES in
+  // layers.js): arcs, paths (an edge layer's chained segments, or a fill
+  // layer's `fills` payload) or lines (Hatch).
   for (const L of layers.slice().reverse()){
     const lenBefore = pathStats.lenPx;
     const T = layerType(L);
-    if (L.type === 'circles'){
-      const pieces = m.circlePatternSegs && m.circlePatternSegs[L.id];
+    // A fill type after Hatch and Circles posts its output in m.fills.
+    const fillOut = T.kind === 'fill' && m.fills ? m.fills[L.id] : null;
+    if (T.geometry === 'arcs'){
+      const pieces = (m.circlePatternSegs && m.circlePatternSegs[L.id]) || (fillOut && fillOut.pieces);
       if (!L.on || !pieces || !pieces.length) continue;
       const d = [];
       appendArcLayerD(d, pieces, L.texture, { geometry: T.geometry, mmToPx: pxPerMm() }, pathStats);
@@ -111,7 +118,7 @@ export function renderResult(m){
       continue;
     }
     const segs = m.groups[L.id];
-    if (!segs || !segs.length) continue;
+    if (!(segs && segs.length) && !fillOut) continue;
     // The 'd' string/DOM group is always built regardless of this layer's
     // on/off checkbox (display:none just hides it visually — see
     // applyLayerStyle — and freezeCurrentGeneration relies on the geometry
@@ -128,11 +135,13 @@ export function renderResult(m){
     g.setAttribute('stroke-linejoin', 'round');
     const d = [];
     const stats = layerOn ? pathStats : null;
-    if (T.chain){
-      // Edge layer: chained into {pts, closed} pieces, run through its
+    if (T.geometry === 'paths'){
+      // {pts, closed} pieces — an edge layer's chained from its segments, a
+      // fill layer's decoded from its payload — run through the layer's
       // texture stack (an empty one hands them back untouched), then one
       // subpath each — Z where a piece is still closed.
-      const tex = applyTextureStack({ rep: 'paths', paths: edgePieces(L, T, segs, m) }, L.texture,
+      const paths = T.chain ? edgePieces(L, T, segs, m) : pathsFromPayload(fillOut);
+      const tex = applyTextureStack({ rep: 'paths', paths }, L.texture,
         { geometry: T.geometry, mmToPx: pxPerMm() });
       for (const { pts, closed } of tex.paths) appendPolylineD(d, pts, closed, stats);
     } else {
