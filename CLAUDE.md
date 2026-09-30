@@ -26,11 +26,12 @@ did. Two things were deliberately NOT done and should not be re-proposed without
 worker's `generate()` was left whole, and three of Phase 7's five items were measured and declined —
 §6 has the numbers and the benches to re-run.
 
-**New fill types (branch `new-shading-types`):** Contours, Flow, Stipple, Halftone and Scribble are
-planned in `docs/shading-types-plan.md` — read it before touching fill layers. Its §4 (golden coverage
-for every layer: Curves, Circles, a shading matrix) and Phase 0 (§5: schema-built settings and pass
-descriptors, the `fills` result slot, the worker's surface probe, Tone on every fill layer) are done;
-Phase 1, Contours (§6), is next.
+**New fill types (branch `new-shading-types`):** Isolines (planned as "Contours"), Flow, Stipple,
+Halftone and Scribble are planned in `docs/shading-types-plan.md` — read it before touching fill
+layers. Done: §4 (golden coverage for every layer: Curves, Circles, a shading matrix), Phase 0 (§5:
+schema-built settings and pass descriptors, the `fills` result slot, the worker's surface probe, Tone
+on every fill layer) and Phase 1 (§6: the Isolines type, `js/worker/isolines.js`). Phase 2, Flow
+(§7), is next.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,

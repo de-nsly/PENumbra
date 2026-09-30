@@ -47,8 +47,8 @@ layer the app draws is covered, except the two things in the last section:
 - **combined** — one SVG at the scene's own camera and settings, by
   SHA-256, in `golden/combined-sha256.txt`.
 - **fill matrix** — `fill-matrix.mjs`, golden `golden/fills-<scene>.json`:
-  every enabled fill layer (four Hatch, three Circles, one of each with
-  Tone: uniform — `fixture-defs.mjs`)
+  every enabled fill layer (four Hatch, three Circles, two Isolines, with
+  Tone: uniform among them — `fixture-defs.mjs`)
   under six shadow configurations (Soft / Soft+Cast / Cast only / all /
   all+Invert / Ground only, Flat shading) at four views.
 
@@ -80,7 +80,8 @@ are ordinary version-2 scenes and open in the app.
 - `demo-fills.pen` — the built-in demo mesh with the fixture fill layers:
   Hatch at 45° and 135°, a third at 217° with its own spacing, Circles at
   the page centre, a second Circles layer off-centre with its own spacing,
-  and one Hatch and one Circles layer with Tone: uniform.
+  one Hatch and one Circles layer with Tone: uniform, and two Isolines
+  layers (Y axis with lighting; X axis, uniform, offset).
 
 ## Usage
 

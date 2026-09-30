@@ -444,7 +444,54 @@ Build `probe`/`groundProbe` once per `generate()`, and rewrite `castTest`/`groun
 
 ---
 
-## 6. Phase 1 — Contours
+## 6. Phase 1 — Contours, built as **Isolines**
+
+**DONE 2026-09-30.** What was built, and how it differs from the spec below:
+- **Named "Isolines"**, type key `isolines` (user's choice, 2026-09-30). "Contours" would have sat
+  beside the existing Contour edge layer (`sv`/`sh`, `chain:'contour'`, `contourPieces`…) in both the
+  UI and the code. The worker leaf is `js/worker/isolines.js`. The rest of this plan still says
+  "Contours" in places; read it as Isolines.
+- **Settings as specified.** Tone comes first, per the Phase 0 convention; Axis is a segmented X/Y/Z
+  toggle.
+- **Groundwork commit, output-neutral:**
+  - `M.faceNbr` (`mesh.js`): the neighbour across each face's own edge.
+  - The Fill cap value and `refineSplits` hoisted to `generate()` scope, verbatim.
+  - `layerPathD` and `fill-matrix.mjs` render and count a `fills` paths payload.
+  - "fill capped" in the status line, for any fill layer.
+- **Worker:** `isolineChains` (crossings over output-sensitive per-face level ranges, walked exactly
+  through `faceNbr`), `assembleChain`, `packPaths`. The §7.5 block in `generate()` does tone (banded,
+  as specified), `occlude(…, f, −2)` and the paths payload.
+- **One addition — joint bridging.** The first chain-exactness check found runs split at segment
+  joints. The neighbouring face touches a segment exactly at its end, and `occlude` can leave a hidden
+  sliver there. Hatch bridges the same effect when it merges per-carrier intervals across faces. So an
+  interval stopping within a quarter `MIN_SEG` of a segment end is now taken to reach it: a joint
+  bridges at most the half `MIN_SEG` Hatch does. This cut path counts by about 21% (fewer pen lifts).
+- **Decision — no thinning (user, 2026-09-30).** Levels are evenly spaced in world units, so on paper
+  they bunch up where the surface turns away, down to solid ink at silhouettes and on nearly edge-on
+  faces. The double-ink search reports this on the fixture (up to ~43,000 px of near-coincident ink in
+  a view 1° off edge-on). Thinning by projected spacing (a per-face power-of-two step combined with the
+  tone step) was offered and declined: Isolines keep the true projection. **This is expected output,
+  not a bug** — don't re-propose thinning without new evidence.
+- **Verified:**
+  - chain exactness: no coincident chain ends at float64 precision over demo, arches, knot and curves
+    × 10 views × 2 axes. What stays near is adjacent levels crowding at silhouettes, or collinear levels
+    meeting at an occlusion boundary in edge-on axis views;
+  - a UV sphere seen from the top gives one closed ring per level (47/47 orthographic, 35/35
+    perspective);
+  - cast-shadow-only mode keeps levels only in the cast shadow;
+  - Smooth shading with synthetic buffers keeps all / about a quarter / none of the levels for dark /
+    mid / above-threshold brightness;
+  - about 30 ms per solve on the 26k-triangle knot;
+  - the fixtures gained `f5` (Y, lighting) and `f6` (X, uniform, offset 0.5), with all old golden
+    entries identical.
+- **Browser checklist for the user:**
+  - add an Isolines layer;
+  - the Axis toggle, Offset, Tone, and `showIf` hiding Max spacing / Below;
+  - Lighting in Flat and in Smooth shading, and cast shadows;
+  - a texture stack (break at corners, trim, wobble, gaps) on it;
+  - Add to Layout, export in both modes, and a `.pen` round trip.
+
+The spec as written before the work:
 
 ### 6.1 Settings (`contours`, geometry `paths`)
 
