@@ -5,11 +5,33 @@
    `d` tokens. Pure (no DOM, no module state), so renderResult and
    tools/harness/svg.mjs call the very same code — the harness renders a
    layer exactly as the app does, rather than keeping its own copy.
-   Arcs (Circles), and the decoder for the `paths` payload the new fill
-   types post in the result's `fills` (docs/shading-types-plan.md §5.4);
-   `dots` join with Stipple.
+   Arcs (Circles), the decoder for the `paths` payload the new fill types
+   post in the result's `fills` (docs/shading-types-plan.md §5.4), and the
+   `dots` payload's marks (Stipple).
    ================================================================ */
 import { appendTexturedPolylinesD, applyTextureStack, arcToBezierSegments } from './hatch-texture.js';
+import { appendPolylineD } from './chain.js';
+
+// A `dots` payload ({ circles: x,y,r triples } or { strokes: x,y,angle,
+// length quadruples }) → d tokens, one subpath per mark, counted into
+// pathStats when given. A circle mark is a whole ring, emitted exactly as a
+// Circles ring (true Béziers); a stroke mark is a two-point line centred on
+// its dot. No texture filter takes dots. Null → nothing.
+export function appendDotsD(d, p, pathStats){
+  if (!p) return;
+  if (p.circles){
+    const pieces = [];
+    for (let i = 0; i < p.circles.length; i += 3)
+      pieces.push({ cx: p.circles[i], cy: p.circles[i+1], radius: p.circles[i+2], u0: 0, u1: 1 });
+    appendArcLayerD(d, pieces, [], { geometry: 'arcs', mmToPx: 1 }, pathStats);
+  }
+  if (p.strokes){
+    for (let i = 0; i < p.strokes.length; i += 4){
+      const x = p.strokes[i], y = p.strokes[i+1], hx = Math.cos(p.strokes[i+2]) * p.strokes[i+3] / 2, hy = Math.sin(p.strokes[i+2]) * p.strokes[i+3] / 2;
+      appendPolylineD(d, [[x - hx, y - hy], [x + hx, y + hy]], false, pathStats);
+    }
+  }
+}
 
 // A `paths` payload ({ pts: x,y pairs, starts: each path's first point,
 // closed: one flag per path }) → the {pts:[[x,y],…], closed} pieces the

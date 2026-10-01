@@ -11,6 +11,7 @@ import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternS
 import { MIN_SEG, pairJunctionArms, dedupCollinear, subtractCovered, dedupCrossRunCoincident } from './dedup.js';
 import { isolineChains, assembleChain } from './isolines.js';
 import { traceStreamlines } from './streamlines.js';
+import { poissonDots } from './poisson.js';
 import { seededRandom } from './random.js';
 /* Occlusion depth bias. The bias has exactly two legitimate jobs: absorb
    floating-point noise, and keep a surface from occluding edges that lie ON
@@ -199,17 +200,20 @@ function generate(cam, S, shadingBuffer){
   // minS, maxS, thr}, circles {id, type, tone, minS, maxS, thr, centerX,
   // centerY}, isolines {id, type, tone, axis, offset, minS, maxS, thr}, flow
   // {id, type, tone, field, axis, angleDeg, minS, maxS, thr, gamma,
-  // minLength, creaseStop, seed, seedRandom}. A missing tone (a settings
-  // blob from before it) reads as 'lighting'.
+  // minLength, creaseStop, seed, seedRandom}, stipple {id, type, tone, minS,
+  // maxS, thr, gamma, shape, radius, length, strokeDir, field, axis,
+  // angleDeg, seed, seedRandom}. A missing tone (a settings blob from before
+  // it) reads as 'lighting'.
   // Every setting is the layer's own; groups, hatchCarrier,
   // circlePatternSegs and fills in the result are keyed by these ids.
   const fillPasses = Array.isArray(S.passes) ? S.passes : legacyFillPasses(S);
   const hatchPasses = fillPasses.filter(p => p.type === 'hatch');
   const circlesPasses = fillPasses.filter(p => p.type === 'circles');
   // The passes that fill the ground shadow by sampling the ground plane
-  // point by point (groundProbe): Circles' ground ring set, and Flow. Hatch
-  // clips its carriers against the exact ground shadow instead (GS, 1.5).
-  const groundSampling = fillPasses.some(p => p.type === 'circles' || p.type === 'flow');
+  // point by point (groundProbe): Circles' ground ring set, Flow and
+  // Stipple. Hatch clips its carriers against the exact ground shadow
+  // instead (GS, 1.5).
+  const groundSampling = fillPasses.some(p => p.type === 'circles' || p.type === 'flow' || p.type === 'stipple');
   // depth key, affine in screen space, bigger = closer:
   //   perspective → 1/dist   ·   orthographic → view-space z (negative dist)
   const { nv, nt, tri } = M;
@@ -2262,7 +2266,7 @@ function generate(cam, S, shadingBuffer){
      §5.4): `paths` { pts: Float32Array x,y pairs, starts: Int32Array first
      point of each path, closed: Uint8Array }, `arcs` { pieces } like
      circlePatternSegs, `dots` { circles | strokes }. Isolines (7.5) and
-     Flow (7.6) write `paths`. */
+     Flow (7.6) write `paths`, Stipple (7.7) `dots`. */
   const fills = {};
   for (const circlesPass of circlesPasses){
     const minS = Math.max(1, circlesPass.minS), maxS = Math.max(minS+0.5, circlesPass.maxS);
@@ -2722,6 +2726,47 @@ function generate(cam, S, shadingBuffer){
         probe: samplerFor(pass, true), joins: joinsFor(pass.creaseStop !== false) });
       if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
       if (polys.length) fills[pass.id] = packPaths(polys);
+    }
+  }
+
+  /* 7.7 · stipple — dots whose spacing follows tone (docs/shading-types-plan.md
+     §8), placed by poisson.js with the pass's probe (7.55): like Flow's
+     lines, every dot is on the visible surface (or the ground shadow) by
+     construction. Each dot becomes a mark:
+     - Circle: a ring of the layer's Radius.
+     - Stroke: a line of the layer's Length centred on the dot — at Angle on
+       the page (Fixed; Hatch's angle convention), at a random angle, or
+       along the Field (Flow's, turned by Angle in the surface). Where the
+       field is undefined at a dot, its stroke takes the Fixed angle.
+     Posted as a `dots` payload: { circles: x,y,r } or { strokes: x,y,angle,
+     length }, angle in radians on the screen. */
+  const stipplePasses = fillPasses.filter(p => p.type === 'stipple');
+  for (const pass of stipplePasses){
+    const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
+    const stroke = pass.shape === 'stroke';
+    const byField = stroke && pass.strokeDir === 'field';
+    const rand = seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1);
+    const { dots, capped } = poissonDots({
+      x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
+      minSep: minS, maxSep: maxS, cap: HATCH_CAP, rand, probe: samplerFor(pass, byField) });
+    if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+    if (!dots.length) continue;
+    if (!stroke){
+      const r = Math.max(0.05, pass.radius || 0);
+      const circles = new Float32Array(dots.length * 3);
+      dots.forEach((dot, i) => { circles[i*3] = dot.x; circles[i*3+1] = dot.y; circles[i*3+2] = r; });
+      fills[pass.id] = { circles };
+    } else {
+      const len = Math.max(0.1, pass.length || 0);
+      const fixed = (Number.isFinite(pass.angleDeg) ? pass.angleDeg : 45) * Math.PI / 180;
+      const strokes = new Float32Array(dots.length * 4);
+      dots.forEach((dot, i) => {
+        let a = fixed;
+        if (pass.strokeDir === 'random') a = rand() * Math.PI;
+        else if (byField && dot.P.dx !== null) a = Math.atan2(dot.P.dy, dot.P.dx);
+        strokes[i*4] = dot.x; strokes[i*4+1] = dot.y; strokes[i*4+2] = a; strokes[i*4+3] = len;
+      });
+      fills[pass.id] = { strokes };
     }
   }
 

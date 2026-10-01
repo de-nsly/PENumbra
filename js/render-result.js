@@ -20,7 +20,7 @@ import { $, dashOnFraction, svgEl } from './main.js';
 import { layerById, layerType, layers } from './layers.js';
 import { appendPolylineD, contourPieces, creasePieces, silhouettePieces } from './chain.js';
 import { appendTexturedPolylinesD, applyTextureStack, hatchFamilyAngleDeg } from './hatch-texture.js';
-import { appendArcLayerD, pathsFromPayload } from './fill-emit.js';
+import { appendArcLayerD, appendDotsD, pathsFromPayload } from './fill-emit.js';
 import { activeTab, generateFinished } from './panel-controls.js';
 import { computeLayoutStats } from './layout/layout-model.js';
 import { resetPaperViewFit } from './paper-preview.js';
@@ -94,7 +94,8 @@ export function renderResult(m){
   // underneath everything else.
   // Which branch builds a layer is its type's geometry (LAYER_TYPES in
   // layers.js): arcs, paths (an edge layer's chained segments, or a fill
-  // layer's `fills` payload) or lines (Hatch).
+  // layer's `fills` payload), dots (Stipple's `fills` payload) or lines
+  // (Hatch).
   for (const L of layers.slice().reverse()){
     const lenBefore = pathStats.lenPx;
     const T = layerType(L);
@@ -144,6 +145,9 @@ export function renderResult(m){
       const tex = applyTextureStack({ rep: 'paths', paths }, L.texture,
         { geometry: T.geometry, mmToPx: pxPerMm() });
       for (const { pts, closed } of tex.paths) appendPolylineD(d, pts, closed, stats);
+    } else if (T.geometry === 'dots'){
+      // Stipple's marks, one subpath each; no texture filter takes dots.
+      appendDotsD(d, fillOut, stats);
     } else {
       // Hatch: one path per layer, one subpath per segment: subpaths stay
       // separate pen strokes for plotter software; nothing is joined or

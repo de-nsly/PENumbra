@@ -17,7 +17,8 @@
    A Circles layer (m.circlePatternSegs) goes through fill-emit.js's
    appendArcLayerD — the function renderResult calls — with an empty
    texture stack; a newer fill type's `paths` payload (m.fills) through
-   pathsFromPayload + appendPolylineD, the same pair; a Hatch layer's
+   pathsFromPayload + appendPolylineD, the same pair, and a `dots` payload
+   (Stipple) through appendDotsD; a Hatch layer's
    segments come out one subpath each, which is what renderResult writes
    for an empty stack too.
    ================================================================ */
@@ -29,7 +30,7 @@ import {
   trimContourFoldbacks, dropRedundantContourSlivers,
   appendContourPathD, appendCreasePathD, appendPolylineD,
 } from '../../js/chain.js';
-import { appendArcLayerD, pathsFromPayload } from '../../js/fill-emit.js';
+import { appendArcLayerD, appendDotsD, pathsFromPayload } from '../../js/fill-emit.js';
 import { LAYER_TYPES } from '../../js/layers.js';
 export {
   chainByRun, mergeContourRunSplits, splitSelfTouching, simplifyCollinear,
@@ -62,6 +63,13 @@ export function layerPathD(m, key, { mmToPx = 1, mode = 'chained' } = {}){
     // does for an empty texture stack. No 'raw' form either.
     const d = [];
     for (const { pts, closed } of pathsFromPayload(fill)) appendPolylineD(d, pts, closed, null);
+    return d.join(' ');
+  }
+  if (fill && (fill.circles || fill.strokes)){
+    // A `dots` payload (Stipple): one subpath per mark, as renderResult
+    // writes it. No 'raw' form either.
+    const d = [];
+    appendDotsD(d, fill, null);
     return d.join(' ');
   }
   const segs = m.groups[key];

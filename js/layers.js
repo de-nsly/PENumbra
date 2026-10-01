@@ -50,7 +50,8 @@
    the worker's run identity), 'crease' (creasePieces).
    geometry — what a layer's pieces are, which decides which texture
    filters apply: 'paths' (an edge layer's chained polylines, open or
-   closed), 'lines' (hatch strokes) or 'arcs' (circle pieces).
+   closed), 'lines' (hatch strokes), 'arcs' (circle pieces) or 'dots'
+   (Stipple's marks, which no filter takes).
    host — the container in index.html the row is appended to; the edge
    layers are split across three so each group's solve settings can sit
    directly under the rows they affect.
@@ -65,7 +66,8 @@
                       beyond that; the value is the option's string
      kind:'checkbox'  {key, label, def} — a boolean
    Any setting may carry showIf:{key, values}: shown in the row only while
-   the layer's `key` setting is one of `values` (settingShown).
+   the layer's `key` setting is one of `values` (settingShown) — or a list
+   of such conditions, all of which must hold.
    rerollIf names a checkbox setting: while it is ticked, every generate
    draws this slider a fresh value in its range (rerollSeeds) — a random
    type's Seed and its "New seed each generate".
@@ -105,6 +107,11 @@
 const TONE_SETTING = { key:'tone', label:'Tone', kind:'select', def:'lighting',
   options:[{ value:'lighting', label:'Lighting' }, { value:'uniform', label:'Uniform' }] };
 const LIT_ONLY = { key:'tone', values:['lighting'] };
+// The direction fields a stroke can follow (Flow, Stipple's strokes) and the
+// CAD axis letters (Isolines, the Axis field).
+const FIELD_OPTIONS = [{ value:'light', label:'Light' }, { value:'camera', label:'Camera' }, { value:'axis', label:'Axis' }];
+const AXIS_OPTIONS = [{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }];
+const CIRCLE_MARK = { key:'shape', values:['circle'] }, STROKE_MARK = { key:'shape', values:['stroke'] };
 export const LAYER_TYPES = {
   so: { kind:'edge', name:'Silhouette',            chain:'silhouette', geometry:'paths', host:'edgeRowsSil' },
   iv: { kind:'edge', name:'Silhouette individual', chain:'silhouette', geometry:'paths', host:'edgeRowsSil', listName:'Silhouette ind.' },
@@ -146,8 +153,7 @@ export const LAYER_TYPES = {
   // spacing, which moves a level off a flat face lying exactly on it.
   isolines: { kind:'fill', name:'Isolines', geometry:'paths', host:'fillRows', pen:'p5', settings:[
     TONE_SETTING,
-    { key:'axis',       label:'Axis', kind:'select', def:'z',
-      options:[{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }] },
+    { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS },
     { key:'offset',     label:'Offset',      min:0,   max:1,  step:0.01, def:0,    unit:'',   decimals:2 },
     { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
     { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:4,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
@@ -163,10 +169,8 @@ export const LAYER_TYPES = {
   // the pattern; New seed each generate re-rolls it (rerollSeeds).
   flow: { kind:'fill', name:'Flow', geometry:'paths', host:'fillRows', pen:'p5', settings:[
     TONE_SETTING,
-    { key:'field',      label:'Field', kind:'select', def:'light',
-      options:[{ value:'light', label:'Light' }, { value:'camera', label:'Camera' }, { value:'axis', label:'Axis' }] },
-    { key:'axis',       label:'Axis', kind:'select', def:'z',
-      options:[{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }],
+    { key:'field',      label:'Field', kind:'select', def:'light', options:FIELD_OPTIONS },
+    { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS,
       showIf:{ key:'field', values:['axis'] } },
     { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:0,    unit:'°',  decimals:0 },
     { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.8,  unit:'mm', decimals:1, pass:'minS' },
@@ -175,6 +179,34 @@ export const LAYER_TYPES = {
     { key:'gamma',      label:'Gamma',       min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
     { key:'minLength',  label:'Min length',  min:0,    max:20,  step:0.5,  def:2,    unit:'mm', decimals:1 },
     { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
+    { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
+    { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+  ]},
+  // Dots whose spacing follows tone (docs/shading-types-plan.md §8; the
+  // worker's poisson.js). A mark is a small circle or a short stroke, never a
+  // zero-length subpath — and the pen's own width adds to it on paper. A
+  // stroke's direction is Fixed (Angle on the page, as Hatch's), Random, or
+  // along a Field, the same Light / Camera / Axis field Flow follows, so
+  // strokes line up with a Flow layer set the same way.
+  stipple: { kind:'fill', name:'Stipple', geometry:'dots', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.6,  unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:0.5,  max:10,  step:0.1,  def:3,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    { key:'threshold',  label:'Below',       min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
+    { key:'gamma',      label:'Gamma',       min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
+    { key:'shape',      label:'Mark', kind:'select', def:'circle',
+      options:[{ value:'circle', label:'Circle' }, { value:'stroke', label:'Stroke' }] },
+    { key:'radius',     label:'Radius',      min:0.05, max:2,   step:0.05, def:0.15, unit:'mm', decimals:2, showIf:CIRCLE_MARK },
+    { key:'length',     label:'Length',      min:0.2,  max:5,   step:0.1,  def:1,    unit:'mm', decimals:1, showIf:STROKE_MARK },
+    { key:'strokeDir',  label:'Direction', kind:'select', def:'fixed',
+      options:[{ value:'fixed', label:'Fixed' }, { value:'random', label:'Random' }, { value:'field', label:'Field' }],
+      showIf:STROKE_MARK },
+    { key:'field',      label:'Field', kind:'select', def:'light', options:FIELD_OPTIONS,
+      showIf:[STROKE_MARK, { key:'strokeDir', values:['field'] }] },
+    { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS,
+      showIf:[STROKE_MARK, { key:'strokeDir', values:['field'] }, { key:'field', values:['axis'] }] },
+    { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:45,   unit:'°',  decimals:0,
+      showIf:[STROKE_MARK, { key:'strokeDir', values:['fixed', 'field'] }] },
     { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
     { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
   ]},
@@ -220,9 +252,10 @@ export function layerCentreKeys(L){
 }
 // A select or checkbox setting — a value that is not a number.
 function isChoiceSetting(spec){ return spec.kind === 'select' || spec.kind === 'checkbox'; }
-// Whether a setting's row is shown for this layer (its showIf, if any).
+// Whether a setting's row is shown for this layer: every showIf condition
+// (one, or a list) met, or no showIf at all.
 export function settingShown(L, spec){
-  return !spec.showIf || spec.showIf.values.includes(L[spec.showIf.key]);
+  return !spec.showIf || [].concat(spec.showIf).every(c => c.values.includes(L[c.key]));
 }
 // "New seed each generate": every enabled fill layer's rerollIf slider whose
 // checkbox is ticked gets a fresh whole value in its range from rand(), a
