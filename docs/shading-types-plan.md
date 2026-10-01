@@ -25,8 +25,9 @@ The types came from the user; the references they pointed to are in §15.
 | **Scribble** | one continuous stroke wandering through stipple points | the plotter-friendly variant of stippling |
 
 Decided for every new type:
-- **Invert shadows is not supported** by any new type. It keeps working for Hatch and Circles exactly
-  as today; the new types ignore it.
+- **Invert shadows on every fill layer**, for consistency (user, 2026-10-01). This reverses the
+  2026-09-30 decision that new types ignore it. How each type inverts is in §3.3; a uniform layer
+  ignores Invert on the model surface, as Hatch and Circles do. Isolines have it since 2026-10-01.
 - **Seed** (random types: Flow, Stipple, Scribble) is a visible setting, with a **"New seed each
   generate"** checkbox (§3.5).
 - **Tone** setting, `lighting` / `uniform`, on every new type **and on Hatch and Circles** (§3.3).
@@ -131,7 +132,17 @@ spacing `minS + t·(maxS − minS)`, snapped to a power-of-two multiple of `minS
 - **Banded types** (Contours, which have a line index like hatch) snap the spacing to a power of two and
   keep index `k` where `k % step === 0`. **Continuous types** (Flow, Stipple, Scribble) use the spacing
   directly. **Halftone** turns density into dot size (§8).
-- **Invert shadows** is ignored by every new type (§1).
+- **Invert shadows** (every fill type, §1), gated like Hatch's `meshInvertActive`: active only with
+  Soft or Cast shadows on. Visibility is never inverted, and a uniform layer ignores Invert on the
+  model surface.
+  - **Banded types** (Isolines) negate the per-point lighting decision, exactly as Hatch does. Kept
+    where a cast shadow falls, else where brightness keeps this level; inverted, the opposite: shadowed
+    stretches blank, bright faces every level, in-between faces the complementary subset. Built.
+  - **Continuous types** (Flow, Stipple, Scribble) invert as the density complement `ρ' = 1 − ρ`:
+    shadowed areas get none, unlit and unshadowed areas fill at Min spacing. To build with each type.
+  - **Halftone** inverts dot coverage (`c' = 1 − c`). To build with it.
+  - Ground: a type that draws on the ground shadow inverts there the way Hatch and Circles do (fill the
+    page outside the shadow). Isolines draw nothing on the ground, so their invert stays on the model.
 - **`tone: uniform`** draws the whole visible model surface at Min spacing (Halftone: at its largest
   dot), ignoring lighting, cast shadow and "Below". The ground shadow still draws only where the ground
   is in shadow, because the ground has no surface of its own to fill. On Hatch and Circles, uniform also
@@ -471,6 +482,10 @@ Build `probe`/`groundProbe` once per `generate()`, and rewrite `castTest`/`groun
   sliver there. Hatch bridges the same effect when it merges per-carrier intervals across faces. So an
   interval stopping within a quarter `MIN_SEG` of a segment end is now taken to reach it: a joint
   bridges at most the half `MIN_SEG` Hatch does. This cut path counts by about 21% (fewer pen lifts).
+- **Invert shadows, added 2026-10-01** (the user's point: Isolines are banded, so it's the negated
+  per-point decision Hatch uses). `invertMesh` is gated as Hatch's `meshInvertActive`, and a uniform
+  layer ignores it. The cast-shadow test is one helper (`shadowTestOn`) used both ways. Only the
+  all+invert configuration's `f5` goldens changed; they were re-captured in their own commit.
 - **Decision — no thinning (user, 2026-09-30).** Levels are evenly spaced in world units, so on paper
   they bunch up where the surface turns away, down to solid ink at silhouettes and on nearly edge-on
   faces. The double-ink search reports this on the fixture (up to ~43,000 px of near-coincident ink in
@@ -554,7 +569,8 @@ Later phases add fields beyond a fixed axis (§12).
 
 - **Ground shadow:** not drawn. A Y-axis slice never crosses the level ground plane, and X/Z slices
   would be straight parallel lines on it, which hatch already does.
-- **Invert shadows:** ignored (§1).
+- **Invert shadows:** ~~ignored (§1)~~ — supported since 2026-10-01: the per-point lighting decision
+  negated, as Hatch does (§3.3).
 - **Smooth shading:** tone comes from the buffer. The harness can't test it (§13).
 - **Low-poly models:**
   - Lines are straight across each face and kink at edges, which is correct for the geometry.
@@ -723,7 +739,8 @@ Variable-radius Poisson disk sampling (Bridson's algorithm) in screen px:
      layers of this type, so auto-generate refreshes them.
    - A Layout block's style override never re-solves; a frozen block keeps the rings it was drawn with.
      That is the user's stated behaviour.
-6. **Invert shadows:** ignored (§1). **Ground:** included, through the ground probe.
+6. **Invert shadows:** coverage complement `c' = 1 − c` (§3.3; the 2026-10-01 decision). **Ground:**
+   included, through the ground probe.
 
 ### 9.3 Rendering
 
@@ -832,7 +849,7 @@ Browser checklist for the user after each phase:
 - every setting, including the select, toggle and checkbox kinds, and `showIf` hiding;
 - Seed and "New seed each generate", including the seed written back to the slider;
 - Smooth versus Flat shading on the same scene;
-- Soft, Cast and Ground shadows, and that Invert shadows leaves the new type alone;
+- Soft, Cast and Ground shadows, and Invert shadows (and that a uniform layer ignores it);
 - a texture stack on the layer;
 - Add to Layout, export in both modes, and re-import a `.pen` save;
 - for Halftone: change the pen width and see the solve go stale and refresh, and see a Layout override
