@@ -2505,15 +2505,13 @@ function generate(cam, S, shadingBuffer){
     }
   }
 
-  /* 7.6 · flow — evenly spaced streamlines along a direction field over the
-     visible surface (docs/shading-types-plan.md §7), traced in screen space
-     by streamlines.js. This block builds the tracer's two callbacks:
-     - probe(px, py): what is there — the visible model face or, with Ground
-       shadow on, the ground plane where the model doesn't cover it — with
-       the ink density and the field's screen direction at that point;
-     - joins(P, Q): whether two probes lie on one surface patch.
-     Every traced point is on the visible surface by construction, so hidden
-     lines need no removal pass.
+  /* 7.55 · the point-sampled fill types' probe (Flow 7.6, Stipple 7.7) —
+     samplerFor(pass, wantDir) builds probe(px, py) for one pass: what is
+     there — the visible model face or, with Ground shadow on, the ground
+     plane where the model doesn't cover it — with the ink density, and when
+     wantDir, the field's screen direction at that point:
+       null, or { rho, dx, dy, ground, f, px, py }; dx null where there is
+       no direction (undefined, not wanted, or no ink to need one).
      Density (plan §3.3), rho = 1 at Min spacing: brightness t below "Below"
        maps to the spacing minS + (maxS − minS)·t^Gamma, rho = minS/spacing.
        Flat shading's cast shadow forces t to 0; Smooth reads t from the
@@ -2532,24 +2530,14 @@ function generate(cam, S, shadingBuffer){
        ground's normal is +Y. Where g is normal to the surface the direction
        is undefined; the Axis and Camera fields fall back to the light there
        (a CAD face square to the axis, or seen head-on). The 3D direction
-       reaches the screen by projecting the point ± a small step along it.
-     Joins: the same surface (model or ground) and shell, no occlusion
-       jump — the next point's depth key within 3× the step times the
-       steeper face's depth gradient of the current face's plane carried
-       over to it, the most a fold between two adjoining faces can open
-       up — and, with Stop at creases, no hard edge between the two faces:
-       their normals at least the Smoothing angle apart (M.hardEdgeDeg —
-       exactly the edges shading treats as hard when the faces are
-       adjacent, which a step of at most 2 px almost always crosses into). */
-  const flowPasses = fillPasses.filter(p => p.type === 'flow');
-  if (flowPasses.length){
-    const FLOW_D_TEST = 0.5;           // Jobard–Lefer's d_test: a line stops at half its separation from another
-    const FLOW_SIMPLIFY_PX = 0.1;      // how far the posted polyline may stray from the traced one
-    const cnR = cornerNormals();
-    const hardCos = Math.cos((Number.isFinite(M.hardEdgeDeg) ? M.hardEdgeDeg : 30) * Math.PI / 180);
+       reaches the screen by projecting the point ± a small step along it. */
+  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'stipple');
+  let samplerFor = null, facePlane = null;
+  if (sampledPasses.length){
     const dirEps = M.radius * 1e-3;
     const groundOn = !!(groundProbe && sharedShadowMap.kept);
     const GROUND_N = [0, 1, 0];
+    const GROUND_CORNERS = [GROUND_N, GROUND_N, GROUND_N], GROUND_W = [1, 0, 0];
     // The Camera field's vector at world point w: toward the eye — one
     // direction everywhere in orthographic (the view's back axis), per point
     // in perspective. V is world → view, a rotation and a translation.
@@ -2563,7 +2551,7 @@ function generate(cam, S, shadingBuffer){
     };
     // Face f's depth key as an affine function of the screen point, [A, B, C]
     // with iz = A·px + B·py + C — or null for a face edge-on to the screen.
-    const facePlane = f => {
+    facePlane = f => {
       const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
       const ax=sx[a], ay=sy[a], az=iz[a];
       const ux=sx[b]-ax, uy=sy[b]-ay, uz=iz[b]-az, wx=sx[c]-ax, wy=sy[c]-ay, wz=iz[c]-az;
@@ -2603,22 +2591,8 @@ function generate(cam, S, shadingBuffer){
       const ex = p[0]-q[0], ey = p[1]-q[1], l = Math.hypot(ex, ey);
       return l > 1e-9 ? [ex/l, ey/l] : null;
     };
-    const joinsFor = creaseStop => (P, Q) => {
-      if (P.ground !== Q.ground) return false;
-      if (P.ground || P.f === Q.f) return true;
-      if (COMP[P.f] !== COMP[Q.f]) return false;
-      if (creaseStop){
-        const i=P.f*3, j=Q.f*3;
-        if (fn[i]*fn[j] + fn[i+1]*fn[j+1] + fn[i+2]*fn[j+2] <= hardCos) return false;
-      }
-      const pp = facePlane(P.f), pq = facePlane(Q.f);
-      if (!pp || !pq) return false;
-      const izP = pp[0]*Q.px + pp[1]*Q.py + pp[2], izQ = pq[0]*Q.px + pq[1]*Q.py + pq[2];
-      const tol = 3 * Math.hypot(Q.px-P.px, Q.py-P.py) * Math.max(Math.hypot(pp[0], pp[1]), Math.hypot(pq[0], pq[1]))
-        + 1e-6 * Math.abs(izQ);
-      return Math.abs(izP - izQ) <= tol;
-    };
-    for (const pass of flowPasses){
+    samplerFor = (pass, wantDir) => {
+      const cnR = wantDir ? cornerNormals() : null;
       const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
       const thr = castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off
       const gamma = Number.isFinite(pass.gamma) ? Math.min(5, Math.max(0.2, pass.gamma)) : 1;
@@ -2671,18 +2645,17 @@ function generate(cam, S, shadingBuffer){
         const d = (g && strokeDir(n, g, corners, wts)) || strokeDir(n, light, corners, wts);
         return d ? screenDir(w, d) : null;
       };
-      const GROUND_CORNERS = [GROUND_N, GROUND_N, GROUND_N], GROUND_W = [1, 0, 0];
-      const probe = (px, py) => {
+      return (px, py) => {
         const hit = modelProbe(px, py);
         let rho, w, d = null, ground = false;
         if (hit){
           const f = hit.f;
-          if (!(ok[tri[f*3]] && ok[tri[f*3+1]] && ok[tri[f*3+2]])) return null;   // near-clipped: no screen plane to trace on
+          if (!(ok[tri[f*3]] && ok[tri[f*3+1]] && ok[tri[f*3+2]])) return null;   // near-clipped: no screen plane to sample on
           if (uniform) rho = 1;
           else if (hit.t === null) rho = 0;   // no buffer — warned once, at the top of generate()
           else rho = meshRho(!smoothH && modelShadowed(hit) ? 0 : hit.t);
           w = [hit.x, hit.y, hit.z];
-          const wts = rho > 0 ? faceWeights(f, px, py) : null;   // no ink: the direction isn't needed
+          const wts = wantDir && rho > 0 ? faceWeights(f, px, py) : null;   // no ink: the direction isn't needed
           if (wts){
             const o = f*9;
             const corners = [[cnR[o], cnR[o+1], cnR[o+2]], [cnR[o+3], cnR[o+4], cnR[o+5]], [cnR[o+6], cnR[o+7], cnR[o+8]]];
@@ -2697,17 +2670,56 @@ function generate(cam, S, shadingBuffer){
           w = groundProbe(px, py);
           if (!w || w === NO_GROUND) return null;
           rho = groundShadowed(w) !== !!S.invertShadows ? 1 : 0;
-          if (rho > 0) d = dirAt(w, GROUND_N, GROUND_CORNERS, GROUND_W);
+          if (wantDir && rho > 0) d = dirAt(w, GROUND_N, GROUND_CORNERS, GROUND_W);
           ground = true;
         }
         return { rho, dx: d ? d[0] : null, dy: d ? d[1] : 0, ground, f: hit ? hit.f : -1, px, py };
       };
+    };
+  }
+
+  /* 7.6 · flow — evenly spaced streamlines along a direction field over the
+     visible surface (docs/shading-types-plan.md §7), traced in screen space
+     by streamlines.js with two callbacks: the pass's probe (7.55), and
+     joins(P, Q), whether two probes lie on one surface patch. Every traced
+     point is on the visible surface by construction, so hidden lines need
+     no removal pass.
+     Joins: the same surface (model or ground) and shell, no occlusion
+       jump — the next point's depth key within 3× the step times the
+       steeper face's depth gradient of the current face's plane carried
+       over to it, the most a fold between two adjoining faces can open
+       up — and, with Stop at creases, no hard edge between the two faces:
+       their normals at least the Smoothing angle apart (M.hardEdgeDeg —
+       exactly the edges shading treats as hard when the faces are
+       adjacent, which a step of at most 2 px almost always crosses into). */
+  const flowPasses = fillPasses.filter(p => p.type === 'flow');
+  if (flowPasses.length){
+    const FLOW_D_TEST = 0.5;           // Jobard–Lefer's d_test: a line stops at half its separation from another
+    const FLOW_SIMPLIFY_PX = 0.1;      // how far the posted polyline may stray from the traced one
+    const hardCos = Math.cos((Number.isFinite(M.hardEdgeDeg) ? M.hardEdgeDeg : 30) * Math.PI / 180);
+    const joinsFor = creaseStop => (P, Q) => {
+      if (P.ground !== Q.ground) return false;
+      if (P.ground || P.f === Q.f) return true;
+      if (COMP[P.f] !== COMP[Q.f]) return false;
+      if (creaseStop){
+        const i=P.f*3, j=Q.f*3;
+        if (fn[i]*fn[j] + fn[i+1]*fn[j+1] + fn[i+2]*fn[j+2] <= hardCos) return false;
+      }
+      const pp = facePlane(P.f), pq = facePlane(Q.f);
+      if (!pp || !pq) return false;
+      const izP = pp[0]*Q.px + pp[1]*Q.py + pp[2], izQ = pq[0]*Q.px + pq[1]*Q.py + pq[2];
+      const tol = 3 * Math.hypot(Q.px-P.px, Q.py-P.py) * Math.max(Math.hypot(pp[0], pp[1]), Math.hypot(pq[0], pq[1]))
+        + 1e-6 * Math.abs(izQ);
+      return Math.abs(izP - izQ) <= tol;
+    };
+    for (const pass of flowPasses){
+      const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
       const { polys, capped } = traceStreamlines({
         x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
         minSep: minS, step: Math.min(2, Math.max(0.5, minS/4)), dTest: FLOW_D_TEST,
         minLength: Math.max(0, pass.minLength || 0), cap: HATCH_CAP, cell: Math.max(minS, maxS/4),
         simplify: FLOW_SIMPLIFY_PX, rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1),
-        probe, joins: joinsFor(pass.creaseStop !== false) });
+        probe: samplerFor(pass, true), joins: joinsFor(pass.creaseStop !== false) });
       if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
       if (polys.length) fills[pass.id] = packPaths(polys);
     }
