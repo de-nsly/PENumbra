@@ -16,16 +16,16 @@ plan's were.
 ## 0. Status and handoff — read this first
 
 **As of 2026-10-01.** All committed on `new-shading-types`; `verify-golden` identical. The user has
-browser-tested everything up to Phase 1 and is happy with it; Phase 2 is built and awaits their
-browser check.
+browser-tested everything through Phase 2 and is happy with it.
 
 | | state |
 |---|---|
 | §4 golden coverage | **done** — every layer the app draws, including Curves, Circles and a shading matrix |
 | Phase 0 (§5) | **done** — schema-built settings (slider / select / checkbox, `showIf`) and pass descriptors, the `fills` result slot, render dispatch by `geometry`, the worker's surface probe, Tone on Hatch and Circles, "Fill cap" |
 | Phase 1 (§6) | **done** — **Isolines** (planned as "Contours"), incl. CAD axis letters and Invert shadows |
-| Phase 2 (§7) | **built, awaiting the user's browser check** — Flow (key `flow`), traced in screen space; its fixture layer and goldens follow once the look is accepted (§7 note) |
-| Phases 3–7 (§8–§12) | not started — Stipple, Halftone, Scribble, Flow on the surface, more fields |
+| Phase 2 (§7) | **done** — Flow (key `flow`), traced in screen space, with Light, Camera and Axis fields; fixtures and goldens |
+| Phase 3 (§8) | **next** — Stipple |
+| Phases 4–7 (§9–§12) | not started — Halftone, Scribble, Flow on the surface, more fields |
 
 ### 0.1 Decisions made after the original spec (they override it wherever it disagrees)
 
@@ -706,9 +706,8 @@ Later phases add fields beyond a fixed axis (§12).
 
 ## 7. Phase 2 — Flow, traced in screen space
 
-**BUILT 2026-10-01, awaiting the user's browser check;** the fixture layer and its goldens come after
-it (step 4 below). Type key `flow`, name "Flow" (user, 2026-10-01). What was built, and how it differs
-from the spec below:
+**DONE 2026-10-01**, browser-tested by the user. Type key `flow`, name "Flow" (user, 2026-10-01).
+What was built, and how it differs from the spec below:
 1. **Smoothing angle at load** (`ebc3b58`), a fix the user asked to fold in. A dropped model or the
    demo was built with 30° corner normals whatever the Smoothing angle slider showed, until it was
    next moved (a `.pen` load was fine — its restore re-sends the slider). Every `load`/`demo` message
@@ -759,8 +758,18 @@ from the spec below:
      schema.
    - **Constants:** step `clamp(Min spacing / 4, 0.5, 2)` px, `d_test` 0.5, net turn 2.5π per
      direction, separation grid cell `max(Min, Max / 4)`.
-4. **Still to do:** once the user accepts the look, a fixture layer with a fixed seed in
-   `fixture-defs.mjs`, captured in its own commit (§13).
+4. **Camera field** (`e49b9b3`, asked for by the user after their browser check): a third Field
+   option. Its `g` points from the surface point toward the eye: the view's back axis in
+   orthographic, per point in perspective. The strokes follow the lines of equal facing — parallel
+   to the outline, wrapping the form, and ringing round a spot seen head-on — and Angle 90° turns
+   them toward the outline. Like Axis, it falls back to the light where it is undefined (a face
+   seen square-on). A flat face in perspective gets arcs round the point nearest the eye, which is
+   what equal facing on a plane is.
+5. **Fixtures** (`bb4973e`): `f7` (light, lighting, seed 1) and `f8` (camera, uniform, 30°, Min
+   spacing 1.5 mm, seed 7) in `fixture-defs.mjs`. Compared with the previous goldens entry by
+   entry: every existing layer entry identical; only the fill list, the per-view `_all` totals and
+   the new entries changed. A mutation test (simplification 0.1 → 0.11 px) moved `f7`, `f8` and
+   `_all` only.
 
 Verified headlessly:
 - separation, by brute force over the posted lines densified to 0.25 px: at least 0.9 of
@@ -797,7 +806,7 @@ Order the row as Isolines does: Tone first.
 
 | key | label | range | default | notes |
 |---|---|---|---|---|
-| `field` | Field | light / axis | light | noise and curvature join in Phase 7 |
+| `field` | Field | light / camera / axis | light | **camera added 2026-10-01** (§7 note, step 4); noise and curvature join in Phase 7 |
 | `axis` | Axis | X / Y / Z (CAD) | **Z** | `showIf` field = axis. **(updated 2026-10-01)** CAD letters through `CAD_AXES`, as Isolines |
 | `angleDeg` | Angle | 0–180° | 0 | rotation within the tangent plane (§3.4) |
 | `minSpacing` | Min spacing | 0.2–5 mm | 0.8 | |
