@@ -3230,7 +3230,10 @@ if (typeof self !== 'undefined' && typeof self.document === 'undefined'){
             }
           }
         }
-        const mesh = buildMesh(parsed);
+        // Corner normals grouped at the Smoothing angle the slider holds now
+        // (absent → buildMesh's default), so a fresh model never shades at a
+        // different angle than the slider shows.
+        const mesh = buildMesh(parsed, m.hardEdgeDeg);
         // Curve chains are pure topology (camera- and rotation-independent),
         // so they're walked once here, the same way Crease chains mesh edges.
         mesh.curveChains = buildEdgeChains(new Uint8Array(mesh.nce).fill(1), mesh.nce, mesh.curveEA, mesh.curveEB, mesh.curvePos);
@@ -3275,6 +3278,7 @@ if (typeof self !== 'undefined' && typeof self.document === 'undefined'){
         // same "copy, don't transfer the real one" reasoning as the
         // 'loaded' cornerNormals above.
         if (M){
+          M.hardEdgeDeg = m.hardEdgeDeg;
           M.cn = computeCornerNormals(M.nv, M.nt, M.tri, M.pos, M.fn, M.ea, M.eb, M.et0, M.et1, M.eang, m.hardEdgeDeg);
           const cnCopy = M.cn.slice();
           post({ type:'smoothAngleResult', cornerNormals: cnCopy }, [cnCopy.buffer]);

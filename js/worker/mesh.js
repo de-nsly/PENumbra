@@ -83,8 +83,14 @@ export function computeCornerNormals(nv, nt, tri, pos, fn, ea, eb, et0, et1, ean
   }
   return cn;
 }
+// The Smooth shading angle slider's own default (smoothAngleDeg in
+// index.html) — what a load message without hardEdgeDeg gets.
 const DEFAULT_HARD_EDGE_DEG = 30;
-export function buildMesh(input){
+// hardEdgeDeg: the Smooth shading angle the corner normals are grouped by,
+// kept on M (M.hardEdgeDeg) so whatever else needs "is this edge hard?" —
+// Flow's Stop at creases — answers it exactly as the shading does.
+export function buildMesh(input, hardEdgeDeg){
+  if (!Number.isFinite(hardEdgeDeg)) hardEdgeDeg = DEFAULT_HARD_EDGE_DEG;
   const soup = input.soup;
   const objId = input.objId || null;
   const nIn = (soup.length / 9) | 0;
@@ -302,7 +308,7 @@ export function buildMesh(input){
 
   // Per-corner smooth normals — see computeCornerNormals's own comment for
   // why this is a separate, re-runnable function rather than inline here.
-  const cn = computeCornerNormals(nv, nt, tri, pos, fn, ea, eb, et0, et1, eang, DEFAULT_HARD_EDGE_DEG);
+  const cn = computeCornerNormals(nv, nt, tri, pos, fn, ea, eb, et0, et1, eang, hardEdgeDeg);
 
   // Curves (parseOBJ's `l` polylines): carried through untouched and kept
   // out of everything above — no weld, no adjacency, no bbox/center/radius.
@@ -318,7 +324,7 @@ export function buildMesh(input){
     nv, nt,
     pos: new Float32Array(pos),
     tri: new Uint32Array(tri),
-    fn, cn,
+    fn, cn, hardEdgeDeg,
     comp, nComp,
     ne: ea.length,
     ea: new Uint32Array(ea), eb: new Uint32Array(eb),

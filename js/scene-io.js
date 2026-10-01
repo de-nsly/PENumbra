@@ -165,11 +165,19 @@ function openDroppedFile(file){
 // upright on import. We keep a copy of the last file so flipping the toggle
 // re-imports in place — the posted buffer itself is transferred away.
 let zUpImport = false, lastFileData = null;
+// Posts a model to the worker ('load' with a file buffer, or 'demo'). Every
+// model goes through here so it is built at the Smoothing angle the slider
+// shows — the worker groups its corner normals by it at load, and only the
+// slider's own input event re-sends it after that.
+function postModel(msg, transfer){
+  msg.hardEdgeDeg = +$('smoothAngleDeg').value;
+  worker.postMessage(msg, transfer || []);
+}
 async function loadFile(file){
   $('statusL').textContent = 'loading ' + file.name + '…';
   const buffer = await file.arrayBuffer();
   lastFileData = { name: file.name, buffer: buffer.slice(0) };
-  worker.postMessage({ type:'load', name: file.name, buffer, zUp: zUpImport }, [buffer]);
+  postModel({ type:'load', name: file.name, buffer, zUp: zUpImport }, [buffer]);
 }
 
 /* ================= scene export / import (.pen) =================
@@ -347,14 +355,14 @@ async function importScene(file){
   pendingSceneRestore = data;
   if (data.model.demo){
     lastFileData = null;
-    worker.postMessage({ type:'demo' });
+    postModel({ type:'demo' });
   } else {
     zUpImport = !!data.model.zUp;
     $('zUpBtn').setAttribute('aria-checked', String(zUpImport));
     $('zUpBtn').classList.toggle('active', zUpImport);
     const buffer = base64ToArrayBuffer(data.model.dataB64);
     lastFileData = { name: data.model.name, buffer: buffer.slice(0) };
-    worker.postMessage({ type:'load', name: data.model.name, buffer, zUp: zUpImport }, [buffer]);
+    postModel({ type:'load', name: data.model.name, buffer, zUp: zUpImport }, [buffer]);
   }
 }
 
@@ -408,7 +416,7 @@ export function initSceneIO(){
     if (lastFileData){                       // re-import the loaded file in the new convention
       $('statusL').textContent = 'reloading ' + lastFileData.name + '…';
       const buffer = lastFileData.buffer.slice(0);
-      worker.postMessage({ type:'load', name: lastFileData.name, buffer, zUp: zUpImport }, [buffer]);
+      postModel({ type:'load', name: lastFileData.name, buffer, zUp: zUpImport }, [buffer]);
     }
   });
   window.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
@@ -459,6 +467,6 @@ export function initSceneIO(){
   });
   /* ================= boot: demo scene ================= */
   $('statusL').textContent = 'building demo scene…';
-  worker.postMessage({ type:'demo' });
+  postModel({ type:'demo' });
   if (new URLSearchParams(location.search).has('debug')) import('./debug/shading-diagnostics.js');
 }
