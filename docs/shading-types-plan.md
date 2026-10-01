@@ -15,15 +15,16 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-01.** All committed on `new-shading-types`; `verify-golden` identical; the user has
-browser-tested everything below and is happy with it.
+**As of 2026-10-01.** All committed on `new-shading-types`; `verify-golden` identical. The user has
+browser-tested everything up to Phase 1 and is happy with it; Phase 2 is built and awaits their
+browser check.
 
 | | state |
 |---|---|
 | §4 golden coverage | **done** — every layer the app draws, including Curves, Circles and a shading matrix |
 | Phase 0 (§5) | **done** — schema-built settings (slider / select / checkbox, `showIf`) and pass descriptors, the `fills` result slot, render dispatch by `geometry`, the worker's surface probe, Tone on Hatch and Circles, "Fill cap" |
 | Phase 1 (§6) | **done** — **Isolines** (planned as "Contours"), incl. CAD axis letters and Invert shadows |
-| Phase 2 (§7) | **next** — Flow, traced in screen space |
+| Phase 2 (§7) | **built, awaiting the user's browser check** — Flow (key `flow`), traced in screen space; its fixture layer and goldens follow once the look is accepted (§7 note) |
 | Phases 3–7 (§8–§12) | not started — Stipple, Halftone, Scribble, Flow on the surface, more fields |
 
 ### 0.1 Decisions made after the original spec (they override it wherever it disagrees)
@@ -39,7 +40,9 @@ browser-tested everything below and is happy with it.
 - **No thinning of Isolines** where levels bunch up on paper (§6 note). Don't re-propose it.
 - Naming and persisted keys are the user's call — ask before introducing a type key or renaming one.
 
-### 0.2 What Phase 2 (Flow) starts from
+### 0.2 What Phase 2 (Flow) started from
+
+(Kept as the record of the handoff; everything under "Not built yet" was built — see the §7 note.)
 
 Built and ready to use (all in `js/worker/solver.js` unless noted):
 - The **pass descriptor** comes from the schema with no new code: a `unit:'mm'` setting is converted
@@ -52,7 +55,7 @@ Built and ready to use (all in `js/worker/solver.js` unless noted):
 - **`refineSplits(u0, u1, pxPerU, testAt)`** and the cap **`HATCH_CAP`** at `generate()` scope; the
   Isolines block (§7.5 of `generate()`) shows how a sampled type uses them, including `invertMesh` (the
   invert gate) and `shadowTestOn` (the cast-shadow test along a segment).
-- **The `paths` payload**: `packPaths` (in `isolines.js` today) → `fills[id]`; `renderResult` and the
+- **The `paths` payload**: `packPaths` (in `isolines.js` then, `geom-utils.js` now) → `fills[id]`; `renderResult` and the
   harness (`layerPathD`, `fill-matrix.mjs`) already render and count it, texture filters included.
 - **`CAD_AXES`**, `M.faceNbr` (neighbour across each face edge), `M.cn` (corner normals).
 
@@ -342,9 +345,9 @@ on their segment count.)
 | file | contents |
 |---|---|
 | `js/worker/isolines.js` (**built**, planned as `contours.js`) | level crossings per face, exact chaining through `M.faceNbr`, assembly of kept stretches, `packPaths`; the tone/visibility decisions stay in `generate()` §7.5 |
-| `js/worker/streamlines.js` (new leaf) | Jobard–Lefer tracer (screen space; surface space in Phase 6) |
+| `js/worker/streamlines.js` (**built**) | Jobard–Lefer tracer (screen space; surface space in Phase 6); the probe, joins and field stay in `generate()` §7.6 |
 | `js/worker/poisson.js` (new leaf) | variable-radius Poisson disk sampling, and the scribble tour |
-| `js/worker/random.js` (new leaf) | the seeded PRNG |
+| `js/worker/random.js` (**built**) | the seeded PRNG |
 | `js/worker/geom-utils.js` | Halftone's rings reuse `walkCircleSplit`/`makeRingPiece` (already here) |
 | `js/worker/mesh.js` | **built:** `M.faceNbr`, the neighbour across each face edge |
 | `js/worker/solver.js` | **built:** the probe, `CAD_AXES`, the shared `refineSplits`/`HATCH_CAP`, the Isolines block (§7.5). To add: `dirAt`, one short block per type |
@@ -703,11 +706,90 @@ Later phases add fields beyond a fixed axis (§12).
 
 ## 7. Phase 2 — Flow, traced in screen space
 
-**Next.** Start from §0.2: what's already built for this phase, and the four things it has to add
-before the tracer itself (`dirAt` with a rotated `M.cn`, the stored hard-edge angle, the wider ground
-gates, seeds). The spec below predates the CAD-axis and Invert decisions; where they apply, they are
-marked **(updated 2026-10-01)**. Ask the user before deciding the type key — the plan assumes `flow`,
-and Isolines showed naming can change.
+**BUILT 2026-10-01, awaiting the user's browser check;** the fixture layer and its goldens come after
+it (step 4 below). Type key `flow`, name "Flow" (user, 2026-10-01). What was built, and how it differs
+from the spec below:
+1. **Smoothing angle at load** (`ebc3b58`), a fix the user asked to fold in. A dropped model or the
+   demo was built with 30° corner normals whatever the Smoothing angle slider showed, until it was
+   next moved (a `.pen` load was fine — its restore re-sends the slider). Every `load`/`demo` message
+   now carries the slider's angle (`postModel`, `scene-io.js`). `buildMesh` groups the normals by it,
+   and `M.hardEdgeDeg` keeps it, also updated by `recomputeSmoothAngle`. A message without it (the
+   harness) gets 30.
+2. **Groundwork** (`5b193cf`), output-neutral:
+   - `cornerNormals()`: `M.cn` rotated with the Rotate panel, on first use, cached in `M._rotCache`
+     and keyed on the `M.cn` it was rotated from;
+   - `groundSampling` opens the ground probe and the shared shadow map for Circles or Flow;
+   - `packPaths` moved to `geom-utils.js`, and `projectWorld` hoisted;
+   - `js/worker/random.js`, `seededRandom` (mulberry32).
+
+   Beyond the goldens, a rotated scene (4 rotations × 3 shadow settings) matched the previous worker
+   12/12.
+3. **Flow** (`69ba05b`): `js/worker/streamlines.js` (the tracer), `generate()` §7.6 (probe, joins,
+   field), the `flow` schema and `rerollSeeds` in `layers.js`. Differences from the spec:
+   - **The direction is interpolated as a line field.** Each corner's isophote direction `m × g` is
+     summed with doubled angles in the tangent plane (`strokeDir`). The spec's interpolated normal
+     then `n × g` swirled into hairpins along a ridge square to the axis (the demo torus's top under
+     the Axis field): there the corner vectors are nearly opposite, and their sum's leftover points
+     anywhere. A corner whose normal nearly is `g` now weighs nearly nothing.
+   - **An alternative Axis field was tried and dropped:** rings round the axis *line* through the
+     model centre. It had no ridge problem, but it ignores each object's own shape (it swirled across
+     the separate arches and the ground), while level rings follow it.
+   - **Stop at creases** compares the two faces' normals against the Smoothing angle. For adjacent
+     faces that is exactly `M.eang` (the spec's test); a 0.5–2 px step almost always lands in an
+     adjacent face.
+   - **Depth jump:** the next point's depth key against the current face's plane carried over to it,
+     within 3 × the step × the steeper face's depth gradient — the most a fold between two adjoining
+     faces can open up.
+   - **Density floor:** a density under Min/Max spacing is no ink. Plain lighting never goes below
+     it; it bounds Invert's complement `1 − ρ`, which would otherwise ask for spacings far past Max
+     spacing.
+   - **Closed lines:** a line that comes back round to its own seed, heading the way it left
+     (within 0.5 px sideways), closes into a loop — e.g. the isophote rings round a bright spot.
+   - **Line ends:** an end at the outline, a crease or ink-free tone is bisected onto the boundary,
+     unless that last bit would come closer to another line than a full step may. An end where a
+     neighbour crowds the line stays where the proximity test stopped it.
+   - **Fill cap:** counts the *posted* (simplified, 0.1 px) points. Traced points at a 0.5 px step
+     capped a fully inked A3 page at the default cap. The solve's own effort is bounded by the area
+     and the separation.
+   - **Seed grid** at 2 × Min spacing; seeds are tried in a seeded random order with seeded jitter,
+     the only random choices.
+   - **"New seed each generate"** re-rolls in `doGenerate`, not `gatherSettings`: the SVG export
+     calls `gatherSettings` for the settings it records, and must not change the seed. Only enabled
+     layers re-roll. The seed setting names its checkbox (`rerollIf`), so the code keys off the
+     schema.
+   - **Constants:** step `clamp(Min spacing / 4, 0.5, 2)` px, `d_test` 0.5, net turn 2.5π per
+     direction, separation grid cell `max(Min, Max / 4)`.
+4. **Still to do:** once the user accepts the look, a fixture layer with a fixed seed in
+   `fixture-defs.mjs`, captured in its own commit (§13).
+
+Verified headlessly:
+- separation, by brute force over the posted lines densified to 0.25 px: at least 0.9 of
+  `d_test × Min spacing` in six configurations (demo, arches, knot; light, axis, invert, uniform).
+  The rest is the 0.1 px simplification on each side;
+- Smooth shading with synthetic buffers: dense / sparser / nothing for brightness 0.05 / 0.5 / 0.95;
+- cast-shadow-only mode inks only shadows (arches);
+- the ground fill, including Invert's page fill outside the shadow;
+- the same seed gives the identical plot, and another seed a different one.
+
+Timings: demo 0.4–1.3 s (Axis-uniform the slowest), arches 0.2 s, knot (26k triangles) 0.2–0.35 s.
+
+**Browser checklist for the user:**
+- add, duplicate, delete and reorder a Flow layer;
+- every setting:
+  - the Field toggle, with Axis shown only for the Axis field;
+  - Angle, Gamma and Min length;
+  - Max spacing, Below and Gamma hidden while Tone is Uniform;
+  - Stop at creases;
+- Seed, and **New seed each generate**: the first checkbox setting on a fill layer — its slider
+  should show each new seed;
+- Flat vs Smooth shading on one scene, and the Smoothing angle moving where lines stop at creases;
+- Soft, Cast and Ground shadows, and Invert shadows (a uniform layer ignores it on the model);
+- the Rotate panel;
+- a texture stack;
+- Add to Layout, export in both modes, and a `.pen` round trip.
+
+The spec below predates the CAD-axis and Invert decisions; where they apply, they are marked
+**(updated 2026-10-01)**.
 
 ### 7.1 Settings (`flow`, geometry `paths`)
 
@@ -1005,9 +1087,7 @@ Browser checklist for the user after each phase:
 
 ## 14. Open questions
 
-Open as of 2026-10-01 — none blocks Phase 2 except the first:
-1. **Flow's type key and name.** The plan assumes `flow` / "Flow"; confirm with the user before
-   writing it (a persisted key, and "Contours" had to be renamed).
+Open as of 2026-10-01 (question 1, Flow's type key, was settled as `flow` / "Flow"):
 2. **The user-facing `README.md` is out of date** in places that predate this branch (the Shading
    section's old global thresholds, the fixed Hatch/Crosshatch/Deep shadow layer table, "textures apply
    to fills only") and doesn't mention Tone or Isolines. Offered to the user on 2026-09-30, no answer
