@@ -7,9 +7,9 @@
    ================================================================ */
 import { parseSTL, parseOBJ, demoSoup } from './parsers.js';
 import { M, buildMesh, computeCornerNormals } from './mesh.js';
-import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternSegsFromTest, mergeRingPieces, flipBufferRowsY, sampleShading } from './geom-utils.js';
+import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternSegsFromTest, mergeRingPieces, flipBufferRowsY, sampleShading, packPaths } from './geom-utils.js';
 import { MIN_SEG, pairJunctionArms, dedupCollinear, subtractCovered, dedupCrossRunCoincident } from './dedup.js';
-import { isolineChains, assembleChain, packPaths } from './isolines.js';
+import { isolineChains, assembleChain } from './isolines.js';
 /* Occlusion depth bias. The bias has exactly two legitimate jobs: absorb
    floating-point noise, and keep a surface from occluding edges that lie ON
    that surface (crease/silhouette edges vs. their fan-neighbor faces, or
@@ -202,6 +202,10 @@ function generate(cam, S, shadingBuffer){
   const fillPasses = Array.isArray(S.passes) ? S.passes : legacyFillPasses(S);
   const hatchPasses = fillPasses.filter(p => p.type === 'hatch');
   const circlesPasses = fillPasses.filter(p => p.type === 'circles');
+  // The passes that fill the ground shadow by sampling the ground plane
+  // point by point (groundProbe): Circles' ground ring set, and Flow. Hatch
+  // clips its carriers against the exact ground shadow instead (GS, 1.5).
+  const groundSampling = fillPasses.some(p => p.type === 'circles' || p.type === 'flow');
   // depth key, affine in screen space, bigger = closer:
   //   perspective → 1/dist   ·   orthographic → view-space z (negative dist)
   const { nv, nt, tri } = M;
@@ -224,7 +228,19 @@ function generate(cam, S, shadingBuffer){
      default, common case) to avoid the O(nv) cost on every generate().
   */
   const R = S.modelRot;
-  if (R && (R[0]!==1||R[1]!==0||R[2]!==0||R[3]!==0||R[4]!==1||R[5]!==0||R[6]!==0||R[7]!==0||R[8]!==1)){
+  const rotated = !!(R && (R[0]!==1||R[1]!==0||R[2]!==0||R[3]!==0||R[4]!==1||R[5]!==0||R[6]!==0||R[7]!==0||R[8]!==1));
+  // Directions (normals) turn with the mesh, without the centre offset.
+  const rotateVectors = src => {
+    const rv = new Float32Array(src.length);
+    for (let i=0;i<src.length;i+=3){
+      const nx=src[i], ny=src[i+1], nz=src[i+2];
+      rv[i]   = R[0]*nx + R[3]*ny + R[6]*nz;
+      rv[i+1] = R[1]*nx + R[4]*ny + R[7]*nz;
+      rv[i+2] = R[2]*nx + R[5]*ny + R[8]*nz;
+    }
+    return rv;
+  };
+  if (rotated){
     // Cache: while the user orbits/zooms or tweaks pens with a rotation
     // active, the rotation itself usually hasn't changed between generates —
     // reuse the rotated copies instead of re-deriving O(nv+nt) every call.
@@ -248,17 +264,21 @@ function generate(cam, S, shadingBuffer){
       };
       const rp = rotatePoints(pos);
       const rcp = rotatePoints(curvePos);
-      const rf = new Float32Array(fn.length);
-      for (let i=0;i<fn.length;i+=3){
-        const nx=fn[i], ny=fn[i+1], nz=fn[i+2];
-        rf[i]   = R[0]*nx + R[3]*ny + R[6]*nz;
-        rf[i+1] = R[1]*nx + R[4]*ny + R[7]*nz;
-        rf[i+2] = R[2]*nx + R[5]*ny + R[8]*nz;
-      }
-      M._rotCache = { m: Array.from(R), pos: rp, fn: rf, curvePos: rcp };
+      const rf = rotateVectors(fn);
+      M._rotCache = { m: Array.from(R), pos: rp, fn: rf, curvePos: rcp, cn: null, cnSrc: null };
       pos = rp; fn = rf; curvePos = rcp;
     }
   }
+  /* The corner normals (M.cn), rotated like fn — but only Flow reads them,
+     so they're rotated on first use and cached with the other rotated
+     copies. The cache entry remembers which M.cn it was rotated from:
+     recomputeSmoothAngle replaces M.cn without touching the rotation. */
+  const cornerNormals = () => {
+    if (!rotated) return M.cn;
+    const rc = M._rotCache;
+    if (rc.cnSrc !== M.cn){ rc.cn = rotateVectors(M.cn); rc.cnSrc = M.cn; }
+    return rc.cn;
+  };
 
   /* 1 · transform to view space, project to screen. A function because the
      Curves (6.2b) project their own vertex list the same way. */
@@ -284,6 +304,8 @@ function generate(cam, S, shadingBuffer){
           cw=P[3]*a+P[7]*b+P[11]*c+P[15];
     return [(cx/cw*0.5+0.5)*W, (0.5-cy/cw*0.5)*H, ortho?c:1/(-c)];
   };
+  const projectWorld = (x, y, z) => projView(                     // ...and a world point
+    V[0]*x+V[4]*y+V[8]*z+V[12], V[1]*x+V[5]*y+V[9]*z+V[13], V[2]*x+V[6]*y+V[10]*z+V[14]);
 
   /* 1.2 · zoom-independent line-matching tolerance for this view.
      dedupCollinear/subtractCovered use DEDUP_OFF_TOL/DEDUP_GAP_TOL to decide
@@ -451,8 +473,8 @@ function generate(cam, S, shadingBuffer){
 
   /* Shared cast-shadow occluder map — built at most ONCE per generate()
      call, reused by every consumer that needs it (Hatch's own shadow
-     gating, the Circles pattern's model-surface ring set, and its
-     ground-ring set), instead of each one calling buildShadowMap
+     gating, the Circles pattern's model-surface ring set, and the ground
+     fill of every groundSampling pass), instead of each one calling buildShadowMap
      independently with the exact same arguments (pos, tri, fn, nt,
      S.light, S.watertight, a fixed radius-relative depth epsilon) and
      redundantly rebuilding an identical occluder grid up to 3x per
@@ -463,7 +485,7 @@ function generate(cam, S, shadingBuffer){
      needed its own copy, matching the union of their individual trigger
      conditions exactly. */
   const needSharedShadowMap = (S.shadow && S.shadow.on) ||
-    (circlesPasses.length && S.ground && S.ground.on && Ly > 1e-6);
+    (groundSampling && S.ground && S.ground.on && Ly > 1e-6);
   const sharedShadowMap = needSharedShadowMap
     ? buildShadowMap(pos, tri, fn, nt, S.light, S.watertight, M.radius*2e-3)
     : null;
@@ -2089,7 +2111,7 @@ function generate(cam, S, shadingBuffer){
   const NO_GROUND = [];
   const groundPageBounds = S.invertPageBounds || { x0:0, x1:W, y0:0, y1:H };
   let groundProbe = null, groundShadowed = null;
-  if (S.ground && S.ground.on && Ly > 1e-6 && circlesPasses.length){
+  if (S.ground && S.ground.on && Ly > 1e-6 && groundSampling){
     let bbMinY3 = Infinity;
     for (let i=1; i<pos.length; i+=3) if (pos[i] < bbMinY3) bbMinY3 = pos[i];
     const gy3 = bbMinY3 - (S.ground.off || 0) * M.radius;
@@ -2372,8 +2394,6 @@ function generate(cam, S, shadingBuffer){
       const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
       faceOK[f] = (front[f] && ok[a] && ok[b] && ok[c]) ? 1 : 0;
     }
-    const projectWorld = (x, y, z) => projView(
-      V[0]*x+V[4]*y+V[8]*z+V[12], V[1]*x+V[5]*y+V[9]*z+V[13], V[2]*x+V[6]*y+V[10]*z+V[14]);
     // Invert shadows, gated exactly as Hatch's meshInvertActive (8): only
     // with Soft or Cast shadows on — with neither, nothing is shaded to
     // invert, and inverting would fill the whole model.

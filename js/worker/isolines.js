@@ -200,18 +200,3 @@ export function assembleChain(P, closed, keeps, minLen){
     return pts.length > 1 && len >= minLen;
   });
 }
-
-// Polylines → the result's `paths` payload (docs/shading-types-plan.md
-// §5.4): x,y pairs, each path's first point index, one closed flag each.
-export function packPaths(polys){
-  let n = 0;
-  for (const p of polys) n += p.pts.length;
-  const pts = new Float32Array(n * 2), starts = new Int32Array(polys.length), closed = new Uint8Array(polys.length);
-  let o = 0;
-  polys.forEach((p, i) => {
-    starts[i] = o;
-    closed[i] = p.closed ? 1 : 0;
-    for (const [x, y] of p.pts){ pts[o*2] = x; pts[o*2+1] = y; o++; }
-  });
-  return { pts, starts, closed };
-}
