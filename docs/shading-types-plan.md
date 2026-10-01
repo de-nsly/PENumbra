@@ -16,7 +16,8 @@ plan's were.
 ## 0. Status and handoff — read this first
 
 **As of 2026-10-01.** All committed on `new-shading-types`; `verify-golden` identical. The user has
-browser-tested everything through Phase 2 and is happy with it.
+browser-tested everything through Phase 2 and is happy with it; Phase 3 is built and awaits their
+browser check.
 
 | | state |
 |---|---|
@@ -24,7 +25,7 @@ browser-tested everything through Phase 2 and is happy with it.
 | Phase 0 (§5) | **done** — schema-built settings (slider / select / checkbox, `showIf`) and pass descriptors, the `fills` result slot, render dispatch by `geometry`, the worker's surface probe, Tone on Hatch and Circles, "Fill cap" |
 | Phase 1 (§6) | **done** — **Isolines** (planned as "Contours"), incl. CAD axis letters and Invert shadows |
 | Phase 2 (§7) | **done** — Flow (key `flow`), traced in screen space, with Light, Camera and Axis fields; fixtures and goldens |
-| Phase 3 (§8) | **next** — Stipple |
+| Phase 3 (§8) | **built, awaiting the user's browser check** — Stipple (key `stipple`), geometry `dots`; fixture layers and goldens follow once the look is accepted (§8 note) |
 | Phases 4–7 (§9–§12) | not started — Halftone, Scribble, Flow on the surface, more fields |
 
 ### 0.1 Decisions made after the original spec (they override it wherever it disagrees)
@@ -346,12 +347,12 @@ on their segment count.)
 |---|---|
 | `js/worker/isolines.js` (**built**, planned as `contours.js`) | level crossings per face, exact chaining through `M.faceNbr`, assembly of kept stretches, `packPaths`; the tone/visibility decisions stay in `generate()` §7.5 |
 | `js/worker/streamlines.js` (**built**) | Jobard–Lefer tracer (screen space; surface space in Phase 6); the probe, joins and field stay in `generate()` §7.6 |
-| `js/worker/poisson.js` (new leaf) | variable-radius Poisson disk sampling, and the scribble tour |
+| `js/worker/poisson.js` (**built**: the sampling) | variable-radius Poisson disk sampling, and the scribble tour (Phase 5) |
 | `js/worker/random.js` (**built**) | the seeded PRNG |
 | `js/worker/geom-utils.js` | Halftone's rings reuse `walkCircleSplit`/`makeRingPiece` (already here) |
 | `js/worker/mesh.js` | **built:** `M.faceNbr`, the neighbour across each face edge |
 | `js/worker/solver.js` | **built:** the probe, `CAD_AXES`, the shared `refineSplits`/`HATCH_CAP`, the Isolines block (§7.5). To add: `dirAt`, one short block per type |
-| `js/fill-emit.js` (new, pure) | **built** for `arcs` (`appendArcLayerD`) and `paths` (`pathsFromPayload`); `dots` to add with Stipple — shared by `renderResult` and the harness |
+| `js/fill-emit.js` (new, pure) | **built** for `arcs` (`appendArcLayerD`), `paths` (`pathsFromPayload`) and `dots` (`appendDotsD`) — shared by `renderResult` and the harness |
 | `js/layers.js` | the `LAYER_TYPES` entries and schema kinds (**built**: select, checkbox, `showIf`, `TONE_SETTING`/`LIT_ONLY`) |
 
 ---
@@ -879,6 +880,72 @@ paper, which is what the plot needs.
 ---
 
 ## 8. Phase 3 — Stipple
+
+**BUILT 2026-10-01, awaiting the user's browser check;** fixture layers and their goldens come after
+it. Type key `stipple`, name "Stipple" (user, 2026-10-01). What was built, and how it differs from the
+spec below:
+1. **Shared probe** (`e9fe2eb`, output-neutral, Flow's goldens included): Flow's probe moved out of
+   its block into `samplerFor(pass, wantDir)` (`generate()` §7.55). Stipple therefore samples exactly
+   the same tone (Gamma, Invert's complement, uniform, the density floor, the ground shadow) and the
+   same field. `wantDir` false skips the direction work.
+2. **Stipple** (`5d3db99`):
+   - `js/worker/poisson.js` and `generate()` §7.7;
+   - the `stipple` schema;
+   - `appendDotsD` in `fill-emit.js`, used by `renderResult`'s new `dots` branch and by the
+     harness (`layerPathD`, `fill-matrix.mjs`'s element count).
+
+   Differences from the spec:
+   - **Stroke direction "field"** is Flow's Light / Camera / Axis field, not the light field alone
+     (user, 2026-10-01): Direction Fixed / Random / Field, then Flow's Field toggle and Axis. Angle
+     is the page angle when Fixed (Hatch's convention, `(cos a, sin a)` on the screen, y down) and
+     the turn within the surface when Field. A dot where the field is undefined takes the Fixed
+     angle. Random draws from the layer's seeded generator.
+   - **`showIf` takes a list** of conditions that must all hold. The Field toggle shows only for
+     Mark = Stroke *and* Direction = Field.
+   - **Spacing:** a candidate is kept only clear of `max(r_candidate, r_neighbour)`, as specified,
+     with the grid queried out to the widest spacing kept so far.
+   - **Seeding:** the seed grid is at 2 × Min spacing, like Flow's, not Max spacing, so small
+     shadow islands are reached. Seeds are tried in a seeded random order with jitter.
+   - **20 candidates per dot**, not Bridson's 30. 30 was measured: 2.5% more dots (0.54 vs 0.53 of a
+     hexagonal packing) for 25–45% more time.
+   - **Marks:** a circle mark is a whole ring, emitted exactly as a Circles ring (`appendArcLayerD`,
+     four Béziers). A stroke mark is a two-point subpath centred on its dot. Neither can be
+     zero-length: the schema minimums (0.05 mm radius, 0.2 mm length) are far above the 0.01 px
+     rounding.
+   - **Not done:** marks are not clipped at the outline, so a stroke near it can poke past by up to
+     half its length. The spec doesn't ask for clipping; raise it if it shows in a plot.
+   - **Help text** about the pen width adding to a mark's size isn't shown, because the schema has
+     no help-text field. It's in the schema comment and this note.
+3. **Still to do:** once the user accepts the look, fixture layers with fixed seeds (a circle mark
+   with lighting, a stroke mark along a field) and their goldens, in their own commit (§13).
+
+Verified headlessly:
+- the Poisson property, as a unit test on `poisson.js` with synthetic density fields (uniform, a
+  gradient, checkerboard islands of no ink): every pair at least `max(r_i, r_j)` apart (ratio
+  ≥ 1.0000), no dot in zero ink, 0.53–0.57 of a hexagonal packing at the local spacing;
+- the same seed gives the identical plot, and another seed a different one;
+- Smooth shading with synthetic buffers: 78k / 13k / 0 dots for brightness 0.05 / 0.5 / 0.95;
+- the look of circle, Fixed, Random and Field (Camera) strokes, and Invert with Ground shadow.
+
+Timings: a lit demo scene 0.3 s (11k dots); the heaviest case, Invert + Ground filling the whole A3
+page at 0.6 mm, 1.3 s for 147k dots. **Output size:** a circle mark costs about 190 bytes of `d`, so
+that heaviest case is a 28 MB path (stroke marks 4.6 MB); a normal lit scene is about 2 MB. The plot
+sort takes 0.5 s on 147k marks. If the size matters in practice, a mark could be two Béziers instead
+of four (radial error under 2% of the radius) — not done, so the marks stay true circles like Circles'.
+
+**Browser checklist for the user:**
+- add, duplicate, delete and reorder a Stipple layer;
+- Mark Circle / Stroke, with Radius and Length following it;
+- Direction Fixed / Random / Field, with the Field toggle, Axis and Angle showing only where they
+  apply — the first setting with a two- and three-condition `showIf`;
+- Seed and New seed each generate;
+- Tone, Gamma, Below; Flat vs Smooth shading; Soft, Cast, Ground and Invert shadows;
+- the Texture tab offers no filters for a Stipple layer;
+- Add to Layout; export in both modes, with the plot sort, and a `.pen` round trip;
+- the Blender import of an exported file (circle marks are four-Bézier rings; stroke marks are
+  two-point paths).
+
+The spec as written before the work:
 
 ### 8.1 Settings (`stipple`, geometry `dots`)
 

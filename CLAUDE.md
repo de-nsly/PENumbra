@@ -33,7 +33,8 @@ Curves, Circles, a shading matrix), Phase 0 (§5: schema-built settings and pass
 `fills` result slot, the worker's surface probe, Tone on every fill layer) and Phase 1 (§6: the
 Isolines type, `js/worker/isolines.js`, with CAD-letter axes and Invert shadows) and Phase 2 (§7:
 the Flow type, `js/worker/streamlines.js`, seeded by `js/worker/random.js`, with Light, Camera and
-Axis fields). Phase 3, Stipple (§8), is next.
+Axis fields). Phase 3, Stipple (§8: `js/worker/poisson.js`, geometry `dots`), is built and awaits the
+user's browser check; its fixture goldens follow once the look is accepted.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
@@ -132,6 +133,8 @@ you're editing first.
      exactly through the mesh (`M.faceNbr`), and the assembly of kept stretches into polylines.
    - `streamlines.js` — the Flow fill type's tracer: evenly spaced streamlines in screen space
      (Jobard–Lefer), driven by a probe and a joins callback `generate()` builds (§7.6).
+   - `poisson.js` — the Stipple fill type's sampler: variable-radius Poisson disk sampling (Bridson),
+     driven by the probe `generate()` builds (`samplerFor`, §7.55, shared with Flow).
    - `random.js` — `seededRandom`, the seeded PRNG every random fill type draws from (one per layer).
    - `geom-utils.js` also holds `packPaths`, the `paths` payload every polyline fill type posts.
    - `solver.js` — `generate()`/`generateRawEdges()` (the actual HLR solve) and the `self.onmessage`
@@ -178,8 +181,8 @@ selects, checkboxes, `showIf`), which also drives the row's controls and the wor
 from the type plus the layer's number among its type (`layerName`), never stored. The instance is the
 state; the Lines-tab rows (`layerEls`, `layer-rows.js`) are a view of it. `texture` is an ordered stack of
 filter entries typed by `TEXTURE_FILTERS`; an empty stack is no texture. Every layer applies its own —
-a type's `geometry` (`paths` for edge layers, Isolines and Flow, `lines` hatch, `arcs` circles) decides which
-filters it can hold; edge layers are chained into `{pts, closed}` pieces first (`silhouettePieces`/`contourPieces`/
+a type's `geometry` (`paths` for edge layers, Isolines and Flow, `lines` hatch, `arcs` circles, `dots`
+Stipple, which takes none) decides which filters it can hold; edge layers are chained into `{pts, closed}` pieces first (`silhouettePieces`/`contourPieces`/
 `creasePieces`, `chain.js`), see `docs/refactor-plan.md` §10. Order is the drawing-priority hierarchy:
 higher entries win ink-avoidance against lower ones, and the array is walked in reverse when painting so
 the highest-priority layer ends up on top. Toggling any single layer can change what survives in every
