@@ -29,9 +29,10 @@
               layers alike.
      fill settings  every solve setting of a fill layer, one field per
               entry in its type's `settings` schema: tone (every fill
-              type), angleDeg (hatch), minSpacing/maxSpacing (mm),
-              threshold, and centerX/centerY (circles, mm from the page
-              centre). Nothing is shared between instances.
+              type), angleDeg (hatch, flow), minSpacing/maxSpacing (mm),
+              threshold, centerX/centerY (circles, mm from the page
+              centre), and each newer type's own (axis, offset, field,
+              gamma, seed, …). Nothing is shared between instances.
 
    Names are derived, never stored: a fill layer is its type's name plus
    its number among the layers of that type (layerName) — "Hatch 1",
@@ -65,6 +66,9 @@
      kind:'checkbox'  {key, label, def} — a boolean
    Any setting may carry showIf:{key, values}: shown in the row only while
    the layer's `key` setting is one of `values` (settingShown).
+   rerollIf names a checkbox setting: while it is ticked, every generate
+   draws this slider a fresh value in its range (rerollSeeds) — a random
+   type's Seed and its "New seed each generate".
    How a setting reaches the worker's pass descriptor (fillPasses in
    panel-controls.js): under `pass` if given, else its own key; a
    `paperHalf` centre becomes a worker-pixel position, any other `unit:'mm'`
@@ -149,6 +153,30 @@ export const LAYER_TYPES = {
     { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:4,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
     { key:'threshold',  label:'Below',       min:0.01, max:1, step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
   ]},
+  // Evenly spaced streamlines along a direction field on the surface
+  // (docs/shading-types-plan.md §7; the worker's streamlines.js). The field
+  // is the light (strokes along the lines of equal brightness, turned toward
+  // the light by Angle) or an axis (rings around it), the axis a CAD letter
+  // like Isolines'. Gamma bends how spacing follows brightness; Stop at
+  // creases ends a line at a hard edge (the Smoothing angle). The seed picks
+  // the pattern; New seed each generate re-rolls it (rerollSeeds).
+  flow: { kind:'fill', name:'Flow', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    { key:'field',      label:'Field', kind:'select', def:'light',
+      options:[{ value:'light', label:'Light' }, { value:'axis', label:'Axis' }] },
+    { key:'axis',       label:'Axis', kind:'select', def:'z',
+      options:[{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }],
+      showIf:{ key:'field', values:['axis'] } },
+    { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:0,    unit:'°',  decimals:0 },
+    { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.8,  unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:1,    max:20,  step:0.5,  def:5,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    { key:'threshold',  label:'Below',       min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
+    { key:'gamma',      label:'Gamma',       min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
+    { key:'minLength',  label:'Min length',  min:0,    max:20,  step:0.5,  def:2,    unit:'mm', decimals:1 },
+    { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
+    { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
+    { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+  ]},
 };
 export const FILL_TYPES = Object.keys(LAYER_TYPES).filter(t => LAYER_TYPES[t].kind === 'fill');
 
@@ -194,6 +222,22 @@ function isChoiceSetting(spec){ return spec.kind === 'select' || spec.kind === '
 // Whether a setting's row is shown for this layer (its showIf, if any).
 export function settingShown(L, spec){
   return !spec.showIf || spec.showIf.values.includes(L[spec.showIf.key]);
+}
+// "New seed each generate": every enabled fill layer's rerollIf slider whose
+// checkbox is ticked gets a fresh whole value in its range from rand(), a
+// [0, 1) generator. Written into the layer itself, so its slider shows the
+// seed that drew the plot and a save keeps it. Returns the ids it changed.
+export function rerollSeeds(rand){
+  const ids = [];
+  for (const L of layers){
+    if (!L.on || layerType(L).kind !== 'fill') continue;
+    for (const spec of layerType(L).settings){
+      if (!spec.rerollIf || !L[spec.rerollIf]) continue;
+      L[spec.key] = spec.min + Math.floor(rand() * (spec.max - spec.min + 1));
+      if (!ids.includes(L.id)) ids.push(L.id);
+    }
+  }
+  return ids;
 }
 // Keeps a fill setting inside its slider's range (paperHalf sliders are
 // bounded by the page, so only their type is checked here); a select value

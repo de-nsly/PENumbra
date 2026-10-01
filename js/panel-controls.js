@@ -11,9 +11,9 @@ import { HATCH_CAP_PRESETS, SETTINGS, SHADOW_BUDGET_PRESETS, formatValue, settin
 import { camera, lightVec, modelMesh, modelPivot, syncGroundCatcher, syncShadowCasting, updateLight, updateLightGizmo, updateModelRotation, vp } from './viewport/viewport3d.js';
 import { clearActiveView } from './viewport/saved-views.js';
 import { captureShadingBuffer } from './viewport/shading-capture.js';
-import { isLayerOn, layerCentreKeys, layerType, layers } from './layers.js';
+import { isLayerOn, layerCentreKeys, layerType, layers, rerollSeeds } from './layers.js';
 import { computePaperLayout } from './paper-layout.js';
-import { syncFillRowRanges, syncFillRowSoftState } from './layer-rows.js';
+import { syncFillRowRanges, syncFillRowSoftState, syncFillRowValues } from './layer-rows.js';
 import { updateTextureGizmo } from './paper-preview.js';
 import { pendingSoIvExport } from './scene-io.js';
 
@@ -430,6 +430,10 @@ export function doGenerate(){
     const cap = captureShadingBuffer();
     if (cap){ shadingBuffer = cap; transfer.push(cap.pixels.buffer); }
   }
+  // "New seed each generate" draws here, not in gatherSettings — which the
+  // SVG export also calls, for the settings it records, and must not change
+  // the seed the plot was drawn with.
+  for (const id of rerollSeeds(Math.random)) syncFillRowValues(id);
   const settings = gatherSettings();
   // The "Silhouette vs Individual (pre-dedup)" debug export (scene-io.js)
   // needs the worker's raw so/iv geometry too; everything else skips the

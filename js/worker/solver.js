@@ -10,6 +10,8 @@ import { M, buildMesh, computeCornerNormals } from './mesh.js';
 import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternSegsFromTest, mergeRingPieces, flipBufferRowsY, sampleShading, packPaths } from './geom-utils.js';
 import { MIN_SEG, pairJunctionArms, dedupCollinear, subtractCovered, dedupCrossRunCoincident } from './dedup.js';
 import { isolineChains, assembleChain } from './isolines.js';
+import { traceStreamlines } from './streamlines.js';
+import { seededRandom } from './random.js';
 /* Occlusion depth bias. The bias has exactly two legitimate jobs: absorb
    floating-point noise, and keep a surface from occluding edges that lie ON
    that surface (crease/silhouette edges vs. their fan-neighbor faces, or
@@ -195,8 +197,10 @@ function generate(cam, S, shadingBuffer){
   // Fill passes — one descriptor per enabled fill layer, in layer order (see
   // fillPasses in js/panel-controls.js): hatch {id, type, tone, angleDeg,
   // minS, maxS, thr}, circles {id, type, tone, minS, maxS, thr, centerX,
-  // centerY}, isolines {id, type, tone, axis, offset, minS, maxS, thr}. A
-  // missing tone (a settings blob from before it) reads as 'lighting'.
+  // centerY}, isolines {id, type, tone, axis, offset, minS, maxS, thr}, flow
+  // {id, type, tone, field, axis, angleDeg, minS, maxS, thr, gamma,
+  // minLength, creaseStop, seed, seedRandom}. A missing tone (a settings
+  // blob from before it) reads as 'lighting'.
   // Every setting is the layer's own; groups, hatchCarrier,
   // circlePatternSegs and fills in the result are keyed by these ids.
   const fillPasses = Array.isArray(S.passes) ? S.passes : legacyFillPasses(S);
@@ -2257,8 +2261,8 @@ function generate(cam, S, shadingBuffer){
      layer id, in the shape its geometry names (docs/shading-types-plan.md
      §5.4): `paths` { pts: Float32Array x,y pairs, starts: Int32Array first
      point of each path, closed: Uint8Array }, `arcs` { pieces } like
-     circlePatternSegs, `dots` { circles | strokes }. Isolines (7.5) write
-     `paths`. */
+     circlePatternSegs, `dots` { circles | strokes }. Isolines (7.5) and
+     Flow (7.6) write `paths`. */
   const fills = {};
   for (const circlesPass of circlesPasses){
     const minS = Math.max(1, circlesPass.minS), maxS = Math.max(minS+0.5, circlesPass.maxS);
@@ -2387,6 +2391,12 @@ function generate(cam, S, shadingBuffer){
        doesn't fill the page outside the ground shadow either.
      - Visibility: each segment lies inside its face, so occlude() skips
        exactly that face, as Hatch does for its carrier pieces. */
+  // Invert shadows on the model surface for the sampled fill types
+  // (Isolines here, Flow at 7.6), gated exactly as Hatch's
+  // meshInvertActive (8): only with Soft or Cast shadows on — with neither,
+  // nothing is shaded to invert, and inverting would fill the whole model.
+  const invertMesh = !!S.invertShadows &&
+    (!!(S.hatch && S.hatch.softShadowsOn) || !!(S.shadow && S.shadow.on));
   const isolinesPasses = fillPasses.filter(p => p.type === 'isolines');
   if (isolinesPasses.length){
     const faceOK = new Uint8Array(nt);
@@ -2394,11 +2404,6 @@ function generate(cam, S, shadingBuffer){
       const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
       faceOK[f] = (front[f] && ok[a] && ok[b] && ok[c]) ? 1 : 0;
     }
-    // Invert shadows, gated exactly as Hatch's meshInvertActive (8): only
-    // with Soft or Cast shadows on — with neither, nothing is shaded to
-    // invert, and inverting would fill the whole model.
-    const invertMesh = !!S.invertShadows &&
-      (!!(S.hatch && S.hatch.softShadowsOn) || !!(S.shadow && S.shadow.on));
     // The cast-shadow test along one segment of face f, as a function of the
     // segment parameter u — or null where nothing on the segment can be in
     // shadow: no cast shadows, an end that doesn't resolve to a point on the
@@ -2496,6 +2501,197 @@ function generate(cam, S, shadingBuffer){
         const keeps = ch.faces.map((f, i) => keepFor(f, ch.k, ch.pts[i], ch.pts[i+1]));
         for (const p of assembleChain(ch.pts, ch.closed, keeps, MIN_SEG)) polys.push(p);
       }
+      if (polys.length) fills[pass.id] = packPaths(polys);
+    }
+  }
+
+  /* 7.6 · flow — evenly spaced streamlines along a direction field over the
+     visible surface (docs/shading-types-plan.md §7), traced in screen space
+     by streamlines.js. This block builds the tracer's two callbacks:
+     - probe(px, py): what is there — the visible model face or, with Ground
+       shadow on, the ground plane where the model doesn't cover it — with
+       the ink density and the field's screen direction at that point;
+     - joins(P, Q): whether two probes lie on one surface patch.
+     Every traced point is on the visible surface by construction, so hidden
+     lines need no removal pass.
+     Density (plan §3.3), rho = 1 at Min spacing: brightness t below "Below"
+       maps to the spacing minS + (maxS − minS)·t^Gamma, rho = minS/spacing.
+       Flat shading's cast shadow forces t to 0; Smooth reads t from the
+       buffer, which holds its shadow. Invert shadows (invertMesh) takes the
+       complement 1 − rho; Tone: uniform is rho = 1 on the whole model and
+       ignores it. A rho under minS/maxS — a spacing past Max spacing, which
+       only the complement asks for — is no ink. The ground is rho = 1 where
+       it is in shadow (outside it under Invert shadows) whatever the tone,
+       as Hatch and Circles fill it.
+     Direction (plan §3.4): for the field vector g (the light, or the Axis)
+       the stroke runs along g's isophotes on the surface — the direction
+       n × g — turned toward g's gradient by Angle. It comes from the face's
+       corner normals (strokeDir), so it is smooth across soft edges and
+       breaks at hard ones; the ground's normal is +Y. Where g is normal to
+       the surface the direction is undefined; the Axis field falls back to
+       the light there (a CAD face square to the axis). The 3D direction
+       reaches the screen by projecting the point ± a small step along it.
+     Joins: the same surface (model or ground) and shell, no occlusion
+       jump — the next point's depth key within 3× the step times the
+       steeper face's depth gradient of the current face's plane carried
+       over to it, the most a fold between two adjoining faces can open
+       up — and, with Stop at creases, no hard edge between the two faces:
+       their normals at least the Smoothing angle apart (M.hardEdgeDeg —
+       exactly the edges shading treats as hard when the faces are
+       adjacent, which a step of at most 2 px almost always crosses into). */
+  const flowPasses = fillPasses.filter(p => p.type === 'flow');
+  if (flowPasses.length){
+    const FLOW_D_TEST = 0.5;           // Jobard–Lefer's d_test: a line stops at half its separation from another
+    const FLOW_SIMPLIFY_PX = 0.1;      // how far the posted polyline may stray from the traced one
+    const cnR = cornerNormals();
+    const hardCos = Math.cos((Number.isFinite(M.hardEdgeDeg) ? M.hardEdgeDeg : 30) * Math.PI / 180);
+    const dirEps = M.radius * 1e-3;
+    const groundOn = !!(groundProbe && sharedShadowMap.kept);
+    const GROUND_N = [0, 1, 0];
+    // Face f's depth key as an affine function of the screen point, [A, B, C]
+    // with iz = A·px + B·py + C — or null for a face edge-on to the screen.
+    const facePlane = f => {
+      const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
+      const ax=sx[a], ay=sy[a], az=iz[a];
+      const ux=sx[b]-ax, uy=sy[b]-ay, uz=iz[b]-az, wx=sx[c]-ax, wy=sy[c]-ay, wz=iz[c]-az;
+      const det = ux*wy - uy*wx;
+      if (Math.abs(det) < 1e-12) return null;
+      const A = (uz*wy - wz*uy) / det, B = (ux*wz - wx*uz) / det;
+      return [A, B, az - A*ax - B*ay];
+    };
+    // Face f's three corner weights at screen point (px, py), perspective-
+    // correct as worldOnFace's, summing to 1 — or null for a face edge-on.
+    const faceWeights = (f, px, py) => {
+      const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
+      const ax=sx[a], ay=sy[a], bx=sx[b], by=sy[b], cx=sx[c], cy=sy[c];
+      const det=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);
+      if (Math.abs(det) < 1e-12) return null;
+      let w1=((px-ax)*(cy-ay)-(py-ay)*(cx-ax))/det, w2=((bx-ax)*(py-ay)-(by-ay)*(px-ax))/det, w0=1-w1-w2;
+      if (!ortho){
+        w0*=iz[a]; w1*=iz[b]; w2*=iz[c];
+        const s = w0 + w1 + w2;
+        if (Math.abs(s) < 1e-15) return null;
+        w0/=s; w1/=s; w2/=s;
+      }
+      return [w0, w1, w2];
+    };
+    // A tangent basis for unit normal n: [e1, e2], n × e1 = e2.
+    const tangentBasis = n => {
+      const r = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+      let e1x = n[1]*r[2]-n[2]*r[1], e1y = n[2]*r[0]-n[0]*r[2], e1z = n[0]*r[1]-n[1]*r[0];
+      const l = Math.hypot(e1x, e1y, e1z);
+      e1x/=l; e1y/=l; e1z/=l;
+      return [[e1x, e1y, e1z], [n[1]*e1z-n[2]*e1y, n[2]*e1x-n[0]*e1z, n[0]*e1y-n[1]*e1x]];
+    };
+    // A world direction d at world point w, as a unit screen direction.
+    const screenDir = (w, d) => {
+      const p = projectWorld(w[0]+d[0]*dirEps, w[1]+d[1]*dirEps, w[2]+d[2]*dirEps);
+      const q = projectWorld(w[0]-d[0]*dirEps, w[1]-d[1]*dirEps, w[2]-d[2]*dirEps);
+      const ex = p[0]-q[0], ey = p[1]-q[1], l = Math.hypot(ex, ey);
+      return l > 1e-9 ? [ex/l, ey/l] : null;
+    };
+    const joinsFor = creaseStop => (P, Q) => {
+      if (P.ground !== Q.ground) return false;
+      if (P.ground || P.f === Q.f) return true;
+      if (COMP[P.f] !== COMP[Q.f]) return false;
+      if (creaseStop){
+        const i=P.f*3, j=Q.f*3;
+        if (fn[i]*fn[j] + fn[i+1]*fn[j+1] + fn[i+2]*fn[j+2] <= hardCos) return false;
+      }
+      const pp = facePlane(P.f), pq = facePlane(Q.f);
+      if (!pp || !pq) return false;
+      const izP = pp[0]*Q.px + pp[1]*Q.py + pp[2], izQ = pq[0]*Q.px + pq[1]*Q.py + pq[2];
+      const tol = 3 * Math.hypot(Q.px-P.px, Q.py-P.py) * Math.max(Math.hypot(pp[0], pp[1]), Math.hypot(pq[0], pq[1]))
+        + 1e-6 * Math.abs(izQ);
+      return Math.abs(izP - izQ) <= tol;
+    };
+    for (const pass of flowPasses){
+      const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
+      const thr = castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off
+      const gamma = Number.isFinite(pass.gamma) ? Math.min(5, Math.max(0.2, pass.gamma)) : 1;
+      const uniform = pass.tone === 'uniform';
+      const ang = (Number.isFinite(pass.angleDeg) ? pass.angleDeg : 0) * Math.PI / 180;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const light = [Lx, Ly, Lz];
+      let axis = null;
+      if (pass.field === 'axis'){
+        const ax = CAD_AXES[pass.axis] || CAD_AXES.z;
+        axis = [0, 0, 0]; axis[ax.index] = ax.sign;
+      }
+      const rhoMin = minS / maxS;
+      const meshRho = t => {
+        let rho = t < thr ? minS / (minS + (maxS-minS) * Math.pow(t, gamma)) : 0;
+        if (invertMesh) rho = 1 - rho;
+        return rho < rhoMin ? 0 : rho;
+      };
+      /* The stroke direction of field vector g at a point with normal n,
+         interpolated from three corner normals with weights w. Each corner's
+         isophote direction is m × g — its length the sine between the two,
+         so a corner whose normal nearly IS g, where the direction is
+         undefined, weighs in next to nothing — and they are summed as a
+         line field in n's tangent plane (doubled angles: a direction and its
+         reverse are one line), then turned toward g's gradient by Angle.
+         Summing the vectors themselves would not do: near a ridge square to
+         g (a torus top under the Axis field) two corners point nearly
+         opposite ways, and what is left of their sum points anywhere. Null
+         where the sum vanishes. */
+      const strokeDir = (n, g, corners, w) => {
+        const [e1, e2] = tangentBasis(n);
+        let zr = 0, zi = 0;
+        for (let k=0; k<3; k++){
+          const m = corners[k];
+          const cx = m[1]*g[2]-m[2]*g[1], cy = m[2]*g[0]-m[0]*g[2], cz = m[0]*g[1]-m[1]*g[0];
+          const p = cx*e1[0]+cy*e1[1]+cz*e1[2], q = cx*e2[0]+cy*e2[1]+cz*e2[2];
+          zr += w[k]*(p*p - q*q); zi += w[k]*2*p*q;
+        }
+        if (Math.hypot(zr, zi) < 1e-6) return null;
+        const phi = Math.atan2(zi, zr) / 2, cp = Math.cos(phi), sp = Math.sin(phi);
+        const u = [cp*e1[0]+sp*e2[0], cp*e1[1]+sp*e2[1], cp*e1[2]+sp*e2[2]];
+        const v = [u[1]*n[2]-u[2]*n[1], u[2]*n[0]-u[0]*n[2], u[0]*n[1]-u[1]*n[0]];   // u × n, so n × v = u
+        return [ca*u[0]+sa*v[0], ca*u[1]+sa*v[1], ca*u[2]+sa*v[2]];
+      };
+      const dirAt = (w, n, corners, wts) => {
+        const d = (axis && strokeDir(n, axis, corners, wts)) || strokeDir(n, light, corners, wts);
+        return d ? screenDir(w, d) : null;
+      };
+      const GROUND_CORNERS = [GROUND_N, GROUND_N, GROUND_N], GROUND_W = [1, 0, 0];
+      const probe = (px, py) => {
+        const hit = modelProbe(px, py);
+        let rho, w, d = null, ground = false;
+        if (hit){
+          const f = hit.f;
+          if (!(ok[tri[f*3]] && ok[tri[f*3+1]] && ok[tri[f*3+2]])) return null;   // near-clipped: no screen plane to trace on
+          if (uniform) rho = 1;
+          else if (hit.t === null) rho = 0;   // no buffer — warned once, at the top of generate()
+          else rho = meshRho(!smoothH && modelShadowed(hit) ? 0 : hit.t);
+          w = [hit.x, hit.y, hit.z];
+          const wts = rho > 0 ? faceWeights(f, px, py) : null;   // no ink: the direction isn't needed
+          if (wts){
+            const o = f*9;
+            const corners = [[cnR[o], cnR[o+1], cnR[o+2]], [cnR[o+3], cnR[o+4], cnR[o+5]], [cnR[o+6], cnR[o+7], cnR[o+8]]];
+            const nx = wts[0]*corners[0][0] + wts[1]*corners[1][0] + wts[2]*corners[2][0];
+            const ny = wts[0]*corners[0][1] + wts[1]*corners[1][1] + wts[2]*corners[2][1];
+            const nz = wts[0]*corners[0][2] + wts[1]*corners[1][2] + wts[2]*corners[2][2];
+            const nl = Math.hypot(nx, ny, nz);
+            if (nl > 1e-12) d = dirAt(w, [nx/nl, ny/nl, nz/nl], corners, wts);
+          }
+        } else {
+          if (!groundOn) return null;
+          w = groundProbe(px, py);
+          if (!w || w === NO_GROUND) return null;
+          rho = groundShadowed(w) !== !!S.invertShadows ? 1 : 0;
+          if (rho > 0) d = dirAt(w, GROUND_N, GROUND_CORNERS, GROUND_W);
+          ground = true;
+        }
+        return { rho, dx: d ? d[0] : null, dy: d ? d[1] : 0, ground, f: hit ? hit.f : -1, px, py };
+      };
+      const { polys, capped } = traceStreamlines({
+        x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
+        minSep: minS, step: Math.min(2, Math.max(0.5, minS/4)), dTest: FLOW_D_TEST,
+        minLength: Math.max(0, pass.minLength || 0), cap: HATCH_CAP, cell: Math.max(minS, maxS/4),
+        simplify: FLOW_SIMPLIFY_PX, rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1),
+        probe, joins: joinsFor(pass.creaseStop !== false) });
+      if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
       if (polys.length) fills[pass.id] = packPaths(polys);
     }
   }
