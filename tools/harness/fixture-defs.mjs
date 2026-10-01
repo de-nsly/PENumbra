@@ -11,7 +11,9 @@
      at the page centre, and a second Circles layer off-centre with its own
      spacing, so two circles passes solve in one generate; then one Hatch
      and one Circles layer with Tone: uniform; then two Isolines layers
-     (the default Y axis with lighting; X, uniform, with an offset).
+     (the default vertical axis with lighting; X, uniform, with an offset);
+     then two Flow layers with fixed seeds (the light field with lighting;
+     the camera field, uniform, at an angle).
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),
@@ -36,6 +38,10 @@ export function fixtureFillLayers(){
     // uniform, with the levels moved by an offset.
     newFillLayer('isolines', 'f5', { on: true }),
     newFillLayer('isolines', 'f6', { on: true, tone: 'uniform', axis: 'x', offset: 0.5, minSpacing: 2 }),
+    // Flow (plan §7), each with a fixed seed: the default light field with
+    // lighting, and the camera field, uniform, turned by an angle.
+    newFillLayer('flow',     'f7', { on: true, seed: 1 }),
+    newFillLayer('flow',     'f8', { on: true, tone: 'uniform', field: 'camera', angleDeg: 30, minSpacing: 1.5, seed: 7 }),
   ];
 }
 export const FIXTURE_FILL_IDS = fixtureFillLayers().map(L => L.id);
