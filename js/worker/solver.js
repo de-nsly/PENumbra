@@ -2523,13 +2523,15 @@ function generate(cam, S, shadingBuffer){
        only the complement asks for — is no ink. The ground is rho = 1 where
        it is in shadow (outside it under Invert shadows) whatever the tone,
        as Hatch and Circles fill it.
-     Direction (plan §3.4): for the field vector g (the light, or the Axis)
-       the stroke runs along g's isophotes on the surface — the direction
-       n × g — turned toward g's gradient by Angle. It comes from the face's
-       corner normals (strokeDir), so it is smooth across soft edges and
-       breaks at hard ones; the ground's normal is +Y. Where g is normal to
-       the surface the direction is undefined; the Axis field falls back to
-       the light there (a CAD face square to the axis). The 3D direction
+     Direction (plan §3.4): for the field vector g (the light, the Axis, or
+       toward the Camera) the stroke runs along g's isophotes on the
+       surface — the direction n × g — turned toward g's gradient by Angle.
+       Under the Camera field those are the lines of equal facing, parallel
+       to the outline. It comes from the face's corner normals (strokeDir),
+       so it is smooth across soft edges and breaks at hard ones; the
+       ground's normal is +Y. Where g is normal to the surface the direction
+       is undefined; the Axis and Camera fields fall back to the light there
+       (a CAD face square to the axis, or seen head-on). The 3D direction
        reaches the screen by projecting the point ± a small step along it.
      Joins: the same surface (model or ground) and shell, no occlusion
        jump — the next point's depth key within 3× the step times the
@@ -2548,6 +2550,17 @@ function generate(cam, S, shadingBuffer){
     const dirEps = M.radius * 1e-3;
     const groundOn = !!(groundProbe && sharedShadowMap.kept);
     const GROUND_N = [0, 1, 0];
+    // The Camera field's vector at world point w: toward the eye — one
+    // direction everywhere in orthographic (the view's back axis), per point
+    // in perspective. V is world → view, a rotation and a translation.
+    const eye = [-(V[0]*V[12]+V[1]*V[13]+V[2]*V[14]), -(V[4]*V[12]+V[5]*V[13]+V[6]*V[14]), -(V[8]*V[12]+V[9]*V[13]+V[10]*V[14])];
+    const backL = Math.hypot(V[2], V[6], V[10]) || 1;
+    const viewBack = [V[2]/backL, V[6]/backL, V[10]/backL];
+    const toCamera = w => {
+      if (ortho) return viewBack;
+      const dx = eye[0]-w[0], dy = eye[1]-w[1], dz = eye[2]-w[2], l = Math.hypot(dx, dy, dz);
+      return l > 1e-12 ? [dx/l, dy/l, dz/l] : viewBack;
+    };
     // Face f's depth key as an affine function of the screen point, [A, B, C]
     // with iz = A·px + B·py + C — or null for a face edge-on to the screen.
     const facePlane = f => {
@@ -2650,8 +2663,12 @@ function generate(cam, S, shadingBuffer){
         const v = [u[1]*n[2]-u[2]*n[1], u[2]*n[0]-u[0]*n[2], u[0]*n[1]-u[1]*n[0]];   // u × n, so n × v = u
         return [ca*u[0]+sa*v[0], ca*u[1]+sa*v[1], ca*u[2]+sa*v[2]];
       };
+      // The Axis and Camera fields fall back to the light where they are
+      // undefined (a face square to the axis, or facing the camera head-on).
+      const camera = pass.field === 'camera';
       const dirAt = (w, n, corners, wts) => {
-        const d = (axis && strokeDir(n, axis, corners, wts)) || strokeDir(n, light, corners, wts);
+        const g = axis || (camera ? toCamera(w) : null);
+        const d = (g && strokeDir(n, g, corners, wts)) || strokeDir(n, light, corners, wts);
         return d ? screenDir(w, d) : null;
       };
       const GROUND_CORNERS = [GROUND_N, GROUND_N, GROUND_N], GROUND_W = [1, 0, 0];

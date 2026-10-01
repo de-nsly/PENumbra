@@ -156,14 +156,15 @@ export const LAYER_TYPES = {
   // Evenly spaced streamlines along a direction field on the surface
   // (docs/shading-types-plan.md §7; the worker's streamlines.js). The field
   // is the light (strokes along the lines of equal brightness, turned toward
-  // the light by Angle) or an axis (rings around it), the axis a CAD letter
-  // like Isolines'. Gamma bends how spacing follows brightness; Stop at
+  // the light by Angle), the camera (strokes parallel to the outline, along
+  // the lines of equal facing) or an axis (rings around it), the axis a CAD
+  // letter like Isolines'. Gamma bends how spacing follows brightness; Stop at
   // creases ends a line at a hard edge (the Smoothing angle). The seed picks
   // the pattern; New seed each generate re-rolls it (rerollSeeds).
   flow: { kind:'fill', name:'Flow', geometry:'paths', host:'fillRows', pen:'p5', settings:[
     TONE_SETTING,
     { key:'field',      label:'Field', kind:'select', def:'light',
-      options:[{ value:'light', label:'Light' }, { value:'axis', label:'Axis' }] },
+      options:[{ value:'light', label:'Light' }, { value:'camera', label:'Camera' }, { value:'axis', label:'Axis' }] },
     { key:'axis',       label:'Axis', kind:'select', def:'z',
       options:[{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }],
       showIf:{ key:'field', values:['axis'] } },
