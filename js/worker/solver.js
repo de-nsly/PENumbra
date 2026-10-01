@@ -2357,9 +2357,12 @@ function generate(cam, S, shadingBuffer){
        k % step === 0, step the power of two Hatch derives from brightness —
        per face in Flat shading, with a cast shadow keeping every level;
        per point from the buffer in Smooth shading. Tone: uniform keeps
-       every level. Invert shadows doesn't apply (plan §1), nor does the
-       ground: a slice never crosses the level ground plane on the default
-       axis, and on the others it would be straight lines Hatch draws.
+       every level. Invert shadows negates the lighting decision per point,
+       as Hatch does (a uniform layer ignores it — nothing to invert). The
+       ground gets nothing: a slice never crosses the level ground plane on
+       the default (vertical) axis, and on the others it would be straight
+       lines Hatch draws — so unlike Hatch/Circles, an inverted layer
+       doesn't fill the page outside the ground shadow either.
      - Visibility: each segment lies inside its face, so occlude() skips
        exactly that face, as Hatch does for its carrier pieces. */
   const isolinesPasses = fillPasses.filter(p => p.type === 'isolines');
@@ -2371,6 +2374,29 @@ function generate(cam, S, shadingBuffer){
     }
     const projectWorld = (x, y, z) => projView(
       V[0]*x+V[4]*y+V[8]*z+V[12], V[1]*x+V[5]*y+V[9]*z+V[13], V[2]*x+V[6]*y+V[10]*z+V[14]);
+    // Invert shadows, gated exactly as Hatch's meshInvertActive (8): only
+    // with Soft or Cast shadows on — with neither, nothing is shaded to
+    // invert, and inverting would fill the whole model.
+    const invertMesh = !!S.invertShadows &&
+      (!!(S.hatch && S.hatch.softShadowsOn) || !!(S.shadow && S.shadow.on));
+    // The cast-shadow test along one segment of face f, as a function of the
+    // segment parameter u — or null where nothing on the segment can be in
+    // shadow: no cast shadows, an end that doesn't resolve to a point on the
+    // face, or (the exact light-space bounds reject Hatch's shadowSplit
+    // uses) a segment wholly outside every occluder's reach.
+    const shadowTestOn = (f, x0, y0, x1, y1) => {
+      if (!(castSm && castSm.kept)) return null;
+      const wA = worldOnFace(f, x0, y0, tri, pos, sx, sy, iz, ortho);
+      const wB = worldOnFace(f, x1, y1, tri, pos, sx, sy, iz, ortho);
+      if (!wA || !wB) return null;
+      const [uA,vA] = castSm.uvOf(wA[0],wA[1],wA[2]), [uB,vB] = castSm.uvOf(wB[0],wB[1],wB[2]);
+      const [bu0,bu1,bv0,bv1] = castSm.bounds;
+      if (Math.max(uA,uB)<bu0 || Math.min(uA,uB)>bu1 || Math.max(vA,vB)<bv0 || Math.min(vA,vB)>bv1) return null;
+      return u => {
+        const w = worldOnFace(f, x0+(x1-x0)*u, y0+(y1-y0)*u, tri, pos, sx, sy, iz, ortho);
+        return w ? castSm.test(w[0], w[1], w[2], f) : false;
+      };
+    };
     const h = new Float64Array(nv);
     for (const pass of isolinesPasses){
       const ax = CAD_AXES[pass.axis] || CAD_AXES.z;
@@ -2390,32 +2416,28 @@ function generate(cam, S, shadingBuffer){
         const len = Math.hypot(x1-x0, y1-y0);
         if (len < 1e-9) return [0, 1];                 // a level through a vertex: pass straight through
         // What tone can keep here at all, decided before the occlusion query.
+        // Per point, as Hatch decides it: kept where a cast shadow falls
+        // (every level), else where brightness keeps this level — and under
+        // Invert shadows, exactly the opposite. Uniform keeps everything and
+        // so has nothing to invert.
         let split = null;                              // null → keep every visible part
         if (!uniform){
           if (smoothH){
             if (!shadingBuf) return [];                // no buffer — warned once, at the top of generate()
             split = u => {
               const b = Math.max(0, sampleShading(shadingBuf.pixels, shadingBuf.w, shadingBuf.h, x0+(x1-x0)*u, y0+(y1-y0)*u).brightness);
-              return b < thr && (k % stepFor(b)) === 0;
+              return (b < thr && (k % stepFor(b)) === 0) !== invertMesh;
             };
+          } else if (bright[f] < thr && (k % stepFor(bright[f])) === 0){
+            // Kept by brightness — and a shadow keeps it too, so all of it is
+            // kept: inverted, none of it.
+            if (invertMesh) return [];
           } else {
-            const bF = bright[f];
-            if (!(bF < thr && (k % stepFor(bF)) === 0)){
-              // Not kept by brightness: only a cast shadow (always every
-              // level) can still keep parts of it.
-              if (!(castSm && castSm.kept)) return [];
-              const wA = worldOnFace(f, x0, y0, tri, pos, sx, sy, iz, ortho);
-              const wB = worldOnFace(f, x1, y1, tri, pos, sx, sy, iz, ortho);
-              if (!wA || !wB) return [];
-              // exact light-space bounds reject, as Hatch's shadowSplit does
-              const [uA,vA] = castSm.uvOf(wA[0],wA[1],wA[2]), [uB,vB] = castSm.uvOf(wB[0],wB[1],wB[2]);
-              const [bu0,bu1,bv0,bv1] = castSm.bounds;
-              if (Math.max(uA,uB)<bu0 || Math.min(uA,uB)>bu1 || Math.max(vA,vB)<bv0 || Math.min(vA,vB)>bv1) return [];
-              split = u => {
-                const w = worldOnFace(f, x0+(x1-x0)*u, y0+(y1-y0)*u, tri, pos, sx, sy, iz, ortho);
-                return w ? castSm.test(w[0], w[1], w[2], f) : false;
-              };
-            }
+            // Not kept by brightness, so the cast shadow decides: kept where
+            // shadowed — inverted, where not.
+            const shadowAt = shadowTestOn(f, x0, y0, x1, y1);
+            if (shadowAt) split = invertMesh ? u => !shadowAt(u) : shadowAt;
+            else if (!invertMesh) return [];           // nothing on it can be in shadow
           }
         }
         const hid = occlude(x0, y0, A[2], x1, y1, B[2], f, -2);
