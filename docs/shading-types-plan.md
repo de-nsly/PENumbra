@@ -1,14 +1,111 @@
 # New fill types — design plan
 
-Written 2026-09-29 on branch `new-shading-types`, before any code; revised 2026-09-30 with the user's
-answers to the first round of open questions. It records what was decided with the user, the shared
-design every new type builds on, the golden-test coverage that has to exist first, and one phase per
-type with its settings, worker algorithm, output, texture support, shadow behaviour and verification.
-Nothing here is built yet.
+Written 2026-09-29 on branch `new-shading-types`, before any code; revised as the user decided things
+and as each phase landed. It records what was decided with the user, the shared design every new type
+builds on, the golden-test coverage, and one phase per type with its settings, worker algorithm,
+output, texture support, shadow behaviour and verification. A phase that is built carries a **DONE**
+note at its head saying what was actually built and how it differs from its spec, which is kept below
+the note so a claim can be checked against what was asked.
 
-Read `CLAUDE.md` (the current map) and `docs/refactor-plan.md` §1 (the ground rules, which still apply)
-first. Section numbers below are meant to be referenced from commit messages, the way the refactor
+Read §0 first, then `CLAUDE.md` (the current map) and `docs/refactor-plan.md` §1 (the ground rules,
+which still apply). Section numbers below are referenced from commit messages, the way the refactor
 plan's were.
+
+---
+
+## 0. Status and handoff — read this first
+
+**As of 2026-10-01.** All committed on `new-shading-types`; `verify-golden` identical; the user has
+browser-tested everything below and is happy with it.
+
+| | state |
+|---|---|
+| §4 golden coverage | **done** — every layer the app draws, including Curves, Circles and a shading matrix |
+| Phase 0 (§5) | **done** — schema-built settings (slider / select / checkbox, `showIf`) and pass descriptors, the `fills` result slot, render dispatch by `geometry`, the worker's surface probe, Tone on Hatch and Circles, "Fill cap" |
+| Phase 1 (§6) | **done** — **Isolines** (planned as "Contours"), incl. CAD axis letters and Invert shadows |
+| Phase 2 (§7) | **next** — Flow, traced in screen space |
+| Phases 3–7 (§8–§12) | not started — Stipple, Halftone, Scribble, Flow on the surface, more fields |
+
+### 0.1 Decisions made after the original spec (they override it wherever it disagrees)
+
+- **"Contours" is called Isolines**, type key `isolines`, worker leaf `js/worker/isolines.js`. Read
+  "Contours" in §3, §8–§13 as Isolines.
+- **Axis letters are CAD, Z up**, in every fill setting that names an axis. The layer stores the CAD
+  letter; the worker converts through `CAD_AXES` in `solver.js` (CAD X = +X, CAD Z = +Y, CAD Y = −Z —
+  the solver works in three.js's Y-up frame, and the sign matters). Flow's `axis` default is therefore
+  `z`, not the spec's `Y`.
+- **Invert shadows on every fill layer** (it reverses the earlier "new types ignore it"); a uniform
+  layer ignores it on the model surface. How each type inverts: §3.3.
+- **No thinning of Isolines** where levels bunch up on paper (§6 note). Don't re-propose it.
+- Naming and persisted keys are the user's call — ask before introducing a type key or renaming one.
+
+### 0.2 What Phase 2 (Flow) starts from
+
+Built and ready to use (all in `js/worker/solver.js` unless noted):
+- The **pass descriptor** comes from the schema with no new code: a `unit:'mm'` setting is converted
+  to worker px, a `soft` one zeroed while Soft shadows is off, a select passes its string, a checkbox
+  its boolean (§5.3).
+- **The probe** (§3.4, as built): `modelProbe(px, py)` → `null` or `{ f, x, y, z, t }` (t = brightness:
+  buffer in Smooth, `bright[f]` in Flat, `null` in Smooth with no buffer); `modelShadowed(hit)`;
+  `groundProbe(px, py)` → `null` (model covers the ground) / `NO_GROUND` / `[x, y, z]`;
+  `groundShadowed(w)`; `groundPageBounds`. Also `pickVisibleFace`, `coverPoint`, `castSm`.
+- **`refineSplits(u0, u1, pxPerU, testAt)`** and the cap **`HATCH_CAP`** at `generate()` scope; the
+  Isolines block (§7.5 of `generate()`) shows how a sampled type uses them, including `invertMesh` (the
+  invert gate) and `shadowTestOn` (the cast-shadow test along a segment).
+- **The `paths` payload**: `packPaths` (in `isolines.js` today) → `fills[id]`; `renderResult` and the
+  harness (`layerPathD`, `fill-matrix.mjs`) already render and count it, texture filters included.
+- **`CAD_AXES`**, `M.faceNbr` (neighbour across each face edge), `M.cn` (corner normals).
+
+Not built yet — Phase 2 has to add it:
+- **`dirAt`** and the direction fields (§3.4). `M._rotCache` rotates `pos`/`fn`/`curvePos` but **not
+  `M.cn`** — add the rotated copy there (same cache key) before using `cn` with the Rotate panel on.
+- **The hard-edge angle for "Stop at creases."** The worker only sees it in the `recomputeSmoothAngle`
+  message (`m.hardEdgeDeg`, from the viewport's `smoothAngleDeg`) and doesn't keep it; `buildMesh` uses
+  `DEFAULT_HARD_EDGE_DEG`. Store it on `M` in both places, and test "hard" as `M.eang[e] >= it`, so the
+  strokes bend exactly where the shading does.
+- **Ground for a non-Circles type:** `groundProbe` is only built when `circlesPasses.length`, and
+  `needSharedShadowMap` only covers circles + ground — widen both gates to "any sampled pass that draws
+  on the ground" (output-neutral when no such pass is on).
+- **Seeds:** `js/worker/random.js` (seeded PRNG), the `seed` / `seedRandom` settings, and the
+  write-back in `gatherSettings` (§3.5) — which must also refresh the row's slider
+  (`syncFillRowValues`). `seedRandom` is the **first checkbox-kind fill setting**: the kind is built
+  (§5.2) but has never been on screen, so it goes on the browser checklist.
+- **Invert** as the density complement (§3.3) — gate it with the same expression as `invertMesh`.
+- **Shared helpers:** if Flow needs `packPaths`, move it out of `isolines.js` (a leaf can't import a
+  leaf) — e.g. into `geom-utils.js` — and re-export or update the import.
+- A **fixture layer** for Flow (fixed seed) in `fixture-defs.mjs`, captured in its own commit once the
+  user accepts the look (§13), plus the brute-force separation check §13 lists.
+
+### 0.3 How the work has been verified (techniques worth reusing)
+
+- `node tools/harness/verify-golden.mjs` after every step (≈1 min). New coverage: `--capture-missing`
+  (never overwrites). After an intended output change: re-capture explicitly (commands in
+  `tools/harness/README.md`), then **compare the old and new golden JSON entry by entry** and confirm
+  that only the expected (config, layer) entries moved before committing the goldens on their own.
+- **A/B against the previous worker:** `git show HEAD:js/worker/<file>` into a scratch folder and open
+  the scene with `openScene(pen, { workerDir })` — the harness runs both workers in one process.
+  The same trick with a patched copy instruments the worker without touching the real file (how the
+  Isolines chain-split cause was found).
+- **Smooth shading headlessly:** post `generate` yourself with a synthetic `shadingBuffer` (RGBA
+  Float32Array, R = brightness, G = 1 where geometry) — see the Phase 0/1 notes; `flipBufferRowsY`
+  mutates it, so build a fresh one per call.
+- **Look at the output:** `tools/harness/raster.mjs` (`Raster`, `bboxOf`) + `layerPathD`/`pathDToSegs`
+  write a PNG the model can view; `double-ink.mjs`'s exported `findDoubleInk` works on any segment list.
+- **Mutation test** a new golden: perturb the worker slightly, confirm exactly the expected layers move,
+  restore with `git checkout`.
+- Scratch scripts live in the session's scratchpad, not the repo (they don't survive the session —
+  re-write them from these notes).
+
+### 0.4 Practical gotchas on this machine
+
+- The `js/*.js` and harness files are **CRLF in the working copy** (`core.autocrlf=true`). The Edit tool
+  keeps that; a node script that splits on `\n` must match lines with the `\r` stripped. Git Bash `grep`
+  hides `\r`, so count CRs with node.
+- `/tmp` from Git Bash is not where node on Windows looks — use the session scratchpad for temp files.
+- `pen_files/` (local, untracked): `arches.pen` (in the goldens), `knot.pen` (26k triangles — use it for
+  high-poly timings), `pipe_missing_lines.pen`.
+- The harness can't reach any UI or the WebGL buffer — the user does all browser testing; end each
+  phase with a short checklist for them. Commit per step, message ending with the Co-Authored-By line.
 
 ---
 
@@ -18,7 +115,7 @@ The types came from the user; the references they pointed to are in §15.
 
 | type | what it draws | decided |
 |---|---|---|
-| **Contours** | iso-lines of a scalar on the surface — first, parallel plane slices along a fixed world axis | fixed axis first, other fields later; spacing authored in mm; tone by hatch's power-of-two banding plus the "Below" cutoff |
+| **Contours** → built as **Isolines** (§6) | iso-lines of a scalar on the surface — first, parallel plane slices along a fixed world axis | fixed axis first, other fields later; spacing authored in mm; tone by hatch's power-of-two banding plus the "Below" cutoff |
 | **Flow** | evenly spaced streamlines following a direction field | must follow the surface; both screen-space and surface-space tracing (screen first); continuous density with a per-layer **Gamma** setting; **Stop at creases on by default** |
 | **Stipple** | dots whose density follows tone | plot time is not a concern — plain dots are first-class; a dot is a **tiny circle or a very short stroke, never a zero-length subpath** (importers such as Blender's drop those) |
 | **Halftone** | a rotated grid of dots whose *size* follows tone | **in**; each dot is **small concentric circles spaced by the layer's pen width at generate time**. A pen-width change in a Layout block override does not re-flow them. |
@@ -67,7 +164,9 @@ Everything in `docs/refactor-plan.md` §1 still holds. In particular:
    `penumbraScene` bump is needed. Hatch and Circles gain a `tone` field; a record without it reads as
    `lighting`.
 5. **Module discipline and CSS conventions** as in `CLAUDE.md`. New setting controls reuse the shared
-   `select` style, `.modeToggle` (segmented toggle) and `.chk` — no new styles.
+   `select` style, the `.projRow` segmented toggle (the Perspective/Orthographic look — `.modeToggle`
+   is the icon-tab bar) and `.chk` — no new styles. `buildFillSetting` (`layer-rows.js`) already builds
+   all three from the schema.
 6. **Testing split:** the model runs the node harness; the user does every browser test. Each phase ends
    with a short browser checklist of what the harness cannot reach (all UI, and Smooth shading — the
    harness has no WebGL buffer).
@@ -82,6 +181,8 @@ Everything in `docs/refactor-plan.md` §1 still holds. In particular:
 ## 3. Shared design
 
 ### 3.1 How a fill type works today, and what has to change
+
+(Written before Phase 0, which did all of the "after" column — §5.)
 
 A fill type is a `LAYER_TYPES` entry (`layers.js`) with `kind:'fill'`, a `geometry` and a `settings`
 schema. From that alone the app builds its row, its settings panel, "+ Add layer", duplicate/delete/
@@ -104,7 +205,7 @@ sort, stats — already works on any `<path>` and needs nothing.
 |---|---|---|---|
 | `lines` | Hatch | straight segments + carrier index | as today |
 | `arcs` | Circles; **Halftone** | circle arcs `{cx, cy, radius, u0, u1, closed}`, emitted as Béziers | as today (trim, overshoot, spacing jitter, wobble, gaps) |
-| `paths` | edge layers; **Contours, Flow, Scribble** | `{pts, closed}` polylines | break at corners, trim/extend, overshoot, wobble, gaps — the edge-layer set, for free |
+| `paths` | edge layers; **Isolines** (built), **Flow, Scribble** | `{pts, closed}` polylines | break at corners, trim/extend, overshoot, wobble, gaps — the edge-layer set, for free |
 | `dots` (new) | **Stipple** | circle marks `(x, y, r)` or stroke marks `(x, y, angle, length)` | none at first (a position-jitter filter can come later) |
 
 New fill types that emit polylines deliberately reuse `paths`: the edge layers' filter implementations
@@ -129,9 +230,9 @@ spacing `minS + t·(maxS − minS)`, snapped to a power-of-two multiple of `minS
   `generate()` do today.
 - **Spacing:** `spacing = minS + (maxS − minS) · t^γ`, where γ is the **Gamma** setting. γ = 1
   reproduces hatch's linear mapping; the power is the one the Blender add-on uses.
-- **Banded types** (Contours, which have a line index like hatch) snap the spacing to a power of two and
-  keep index `k` where `k % step === 0`. **Continuous types** (Flow, Stipple, Scribble) use the spacing
-  directly. **Halftone** turns density into dot size (§8).
+- **Banded types** (Isolines, which have a line index like hatch) snap the spacing to a power of two
+  and keep index `k` where `k % step === 0`; they have no Gamma (γ = 1). **Continuous types** (Flow,
+  Stipple, Scribble) use the spacing directly. **Halftone** turns density into dot size (§9).
 - **Invert shadows** (every fill type, §1), gated like Hatch's `meshInvertActive`: active only with
   Soft or Cast shadows on. Visibility is never inverted, and a uniform layer ignores Invert on the
   model surface.
@@ -163,7 +264,10 @@ Circles already asks "what is at this screen point?" through two closures inside
 - `groundTest`: `coverPoint`, then the ground-plane ray hit, then the shadow map, with the invert page
   bounds.
 
-Phase 0 extracts the **facts** part of both into one probe built once per `generate()`:
+Phase 0 extracts the **facts** part of both into one probe built once per `generate()`. **As built**
+the API differs from the sketch below — separate functions instead of one tagged object, so the hot
+path allocates nothing extra: `modelProbe` / `modelShadowed` / `groundProbe` (with a `NO_GROUND`
+sentinel) / `groundShadowed` / `groundPageBounds` — see §0.2 and the §5 DONE note. The sketch:
 
 ```
 probe(px, py) → null                                     nothing there (background)
@@ -229,21 +333,23 @@ Every new type caps its own output, so a mistake in settings can't hang the solv
 the existing cap preset (`S.hatch.cap`), so one slider still bounds solve effort for every fill type.
 Its label becomes **"Fill cap"**; the persisted control id `hatchCap` and the settings key stay. The
 README's two mentions of "Hatch cap" change with it. A capped layer sets `counts.fillCapped[id]`, and
-the status line reports it the way it reports "hatch capped" today.
+the status line reports it the way it reports "hatch capped" today. (Built: the label, the README, and
+a status line that says "fill capped" for Hatch's flag or any `counts.fillCapped` entry; Isolines cap
+on their segment count.)
 
 ### 3.7 Where the code goes
 
 | file | contents |
 |---|---|
-| `js/worker/contours.js` (new leaf) | level crossings per face, chaining by mesh edge, tone-gated splitting |
+| `js/worker/isolines.js` (**built**, planned as `contours.js`) | level crossings per face, exact chaining through `M.faceNbr`, assembly of kept stretches, `packPaths`; the tone/visibility decisions stay in `generate()` §7.5 |
 | `js/worker/streamlines.js` (new leaf) | Jobard–Lefer tracer (screen space; surface space in Phase 6) |
 | `js/worker/poisson.js` (new leaf) | variable-radius Poisson disk sampling, and the scribble tour |
 | `js/worker/random.js` (new leaf) | the seeded PRNG |
 | `js/worker/geom-utils.js` | Halftone's rings reuse `walkCircleSplit`/`makeRingPiece` (already here) |
-| `js/worker/mesh.js` | a face→edge table built at load (chaining needs it; `M` has edge→face only) |
-| `js/worker/solver.js` | the probe and `dirAt` (they close over solve state), one short block per type |
-| `js/fill-emit.js` (new, pure) | worker payload → `d` string for `arcs`, `paths` and `dots`, shared by `renderResult` and the harness |
-| `js/layers.js` | the new `LAYER_TYPES` entries and schema kinds |
+| `js/worker/mesh.js` | **built:** `M.faceNbr`, the neighbour across each face edge |
+| `js/worker/solver.js` | **built:** the probe, `CAD_AXES`, the shared `refineSplits`/`HATCH_CAP`, the Isolines block (§7.5). To add: `dirAt`, one short block per type |
+| `js/fill-emit.js` (new, pure) | **built** for `arcs` (`appendArcLayerD`) and `paths` (`pathsFromPayload`); `dots` to add with Stipple — shared by `renderResult` and the harness |
+| `js/layers.js` | the `LAYER_TYPES` entries and schema kinds (**built**: select, checkbox, `showIf`, `TONE_SETTING`/`LIT_ONLY`) |
 
 ---
 
@@ -264,6 +370,21 @@ the curves combined hash. Verified:
 - a mutation test: nudging the circles centre 0.01 px changed exactly `cr`/`f2` (22 of 24 pairs
   each), and doubling the curve surface tolerance changed exactly `kv`/`kh` (25 of 28 views);
 - the full `verify-golden` takes about a minute.
+
+Since then each phase has added its layers to the fixture (`fixture-defs.mjs`). As of 2026-10-01 the
+fill fixture holds nine layers, and both fill goldens are 6 configurations × 4 views × 9 layers:
+
+| id | layer |
+|---|---|
+| `h1` | Hatch 45° |
+| `h2` | Hatch 135°, Below 0.45 |
+| `f1` | Hatch 217°, spacing 0.6–5 mm, Below 0.7 |
+| `cr` | Circles, page centre |
+| `f2` | Circles, off-centre, spacing 1.5–9 mm, Below 0.6 |
+| `f3` | Hatch 100°, Tone uniform |
+| `f4` | Circles, Tone uniform |
+| `f5` | Isolines, CAD Z, lighting |
+| `f6` | Isolines, CAD X, uniform, Offset 0.5, Min spacing 2 mm |
 
 The spec as written before the work:
 
@@ -432,7 +553,7 @@ also carries the layer's pen width in worker px (§8).
     both go through the same texture stack and `appendPolylineD`.
   - `arcs` takes them from `circlePatternSegs[id]` (Circles) or `fills[id]` (Halftone); both go through
     the arc texture stack and `fill-emit.js`.
-  - `dots` goes through `fill-emit.js` (§7.3).
+  - `dots` goes through `fill-emit.js` (§8.3).
 - **Centre gizmo and `rescaleCirclesCentres`:** key off `paperHalf` settings instead of the type name.
 
 ### 5.5 The probe
@@ -582,12 +703,20 @@ Later phases add fields beyond a fixed axis (§12).
 
 ## 7. Phase 2 — Flow, traced in screen space
 
+**Next.** Start from §0.2: what's already built for this phase, and the four things it has to add
+before the tracer itself (`dirAt` with a rotated `M.cn`, the stored hard-edge angle, the wider ground
+gates, seeds). The spec below predates the CAD-axis and Invert decisions; where they apply, they are
+marked **(updated 2026-10-01)**. Ask the user before deciding the type key — the plan assumes `flow`,
+and Isolines showed naming can change.
+
 ### 7.1 Settings (`flow`, geometry `paths`)
+
+Order the row as Isolines does: Tone first.
 
 | key | label | range | default | notes |
 |---|---|---|---|---|
 | `field` | Field | light / axis | light | noise and curvature join in Phase 7 |
-| `axis` | Axis | X / Y / Z | Y | `showIf` field = axis |
+| `axis` | Axis | X / Y / Z (CAD) | **Z** | `showIf` field = axis. **(updated 2026-10-01)** CAD letters through `CAD_AXES`, as Isolines |
 | `angleDeg` | Angle | 0–180° | 0 | rotation within the tangent plane (§3.4) |
 | `minSpacing` | Min spacing | 0.2–5 mm | 0.8 | |
 | `maxSpacing` | Max spacing | 1–20 mm | 5 | |
@@ -627,7 +756,8 @@ paper, which is what the plot needs.
    - there is no surface (`probe` returns null);
    - there is an occlusion or depth jump: the new point's depth key disagrees with the previous face's
      plane extrapolated there, or its shell (`M.comp`) changed;
-   - `creaseStop` is on and the face changed across a hard edge;
+   - `creaseStop` is on and the face changed across a hard edge (`M.eang` at or above the stored
+     smoothing angle — §0.2);
    - `ρ = 0`: brighter than "Below", or outside a shadow in shadow-only mode;
    - the line is closer than `d_test · d_sep(x)` to another line;
    - the field is undefined there (`dirAt` returns null);
@@ -636,10 +766,15 @@ paper, which is what the plot needs.
    The last step is bisected against the surface and visibility stops, so lines end on the outline
    instead of up to `h` short of it.
 5. **Tone.** `d_sep(x) = minS / ρ(x)`, with γ applied (§3.3). As the surface brightens, lines end where
-   their neighbours come too close, which gives tapered, hand-drawn ends.
-6. **Ground shadow.** Included, because the probe supports it. The ground normal is +Y, so its light or
+   their neighbours come too close, which gives tapered, hand-drawn ends. **(updated 2026-10-01)**
+   Invert shadows uses `ρ' = 1 − ρ` (§3.3), gated like Isolines' `invertMesh`; Tone: uniform is
+   `ρ = 1` everywhere on the model and ignores Invert there.
+6. **Ground shadow.** Included, because the probe supports it (widen `groundProbe`'s and
+   `needSharedShadowMap`'s gates first — §0.2). The ground normal is internal +Y (CAD Z), so its light or
    axis field is constant and the lines on it are straight, inked only where the ground is in shadow.
-   The depth-jump stop keeps model lines and ground lines separate.
+   The depth-jump stop keeps model lines and ground lines separate. **(updated 2026-10-01)** Under
+   Invert shadows the ground fills outside its shadow, as Hatch and Circles do (to the page bounds,
+   `groundPageBounds`).
 7. **Output.** Open polylines, dropping those shorter than `minLength`, as a `paths` payload.
 
 ### 7.3 Expected cost
@@ -681,8 +816,12 @@ Variable-radius Poisson disk sampling (Bridson's algorithm) in screen px:
   of seed candidates, at Max-spacing pitch, restarts the process wherever an unclaimed valid seed
   remains.
 - **Ground:** included, through the ground probe.
+- **Invert shadows (updated 2026-10-01):** the density complement `ρ' = 1 − ρ` (§3.3); a uniform layer
+  ignores it on the model.
 - **Output:** circle marks `(x, y, r)`, or stroke marks `(x, y, angle, length)` with the angle set by
   `strokeDir`.
+- **Rendering plumbing still to add:** a `dots` branch in `renderResult`, the `dots` emitter in
+  `fill-emit.js`, and the same in the harness (`layerPathD`, `fill-matrix.mjs`'s element count).
 
 ### 8.3 Rendering and plotting
 
@@ -763,7 +902,8 @@ can't be one type.
 | `smooth` | Smooth | checkbox | on |
 
 Algorithm:
-1. **Points.** Generate the Poisson points exactly as Stipple does.
+1. **Points.** Generate the Poisson points exactly as Stipple does — Invert shadows included (the
+   density complement, §3.3).
 2. **Tour.** A greedy nearest-neighbour tour through the points, using the Poisson grid.
    - The next point must be on the same surface and depth patch (the probe's depth key and shell), and
      within `maxJump` × the local spacing.
@@ -784,8 +924,10 @@ This adds a **Trace in: screen / surface** setting to the Flow layer, using the 
 - **Spacing.** Separation is tested in a 3D grid, with `d_sep` converted from paper mm at the point's own
   depth. Spacing is therefore even on the surface and **bunches up towards silhouettes** on paper. That
   bunching is the look this mode exists for.
-- **Visibility.** Only front faces are traced. Pieces are then hidden the way Contours are:
-  `occlude(…, f, −2)` per segment, since the face is known.
+- **Visibility.** Only front faces are traced. Pieces are then hidden the way Isolines are:
+  `occlude(…, f, −2)` per segment, since the face is known — and with Isolines' joint bridging (§6
+  note), since a traced line crosses face edges exactly like an isoline does. `M.faceNbr` is the walk's
+  neighbour table.
 - **Tone in Smooth shading** is read from the buffer at the projected point. For a front face hidden
   behind another part, that reading belongs to the occluder, but those pieces are removed by `occlude`
   anyway. It only affects spacing where nothing is drawn.
@@ -796,7 +938,7 @@ This adds a **Trace in: screen / surface** setting to the Flow layer, using the 
 
 ## 12. Phase 7 — more fields
 
-- **Contours:**
+- **Isolines:**
   - an axis taken from the light direction or the view direction;
   - distance from a point (concentric shells), with the centre placed through a `paperHalf` setting pair
     and the centre gizmo, or as a 3D point;
@@ -827,11 +969,14 @@ After **every** step:
 Per new type, once the user accepts its look:
 - **Goldens.** Its instances join `demo-fills.pen` (and the arches variant), in both `tone` modes where
   that matters, with a fixed seed. They are captured in their own commit.
-- **Contours:**
-  - no doubled ink (`double-ink.mjs --layer <id>`);
-  - chains are exact: every open end is a visibility, tone or back-face break, never two ends at one
-    point;
-  - on a synthetic sphere, every fully visible level is one closed ring.
+- **Isolines (done — how it was run):**
+  - doubled ink: `double-ink.mjs` itself only reads edge layers' `m.groups`, so its exported
+    `findDoubleInk` was fed `pathDToSegs(layerPathD(m, id))`. Near-coincident ink where levels bunch up
+    at silhouettes is **expected** (the no-thinning decision, §6); only same-level overlaps would be a
+    bug;
+  - chains are exact: polyline ends compared at float64 precision (the payload is Float32, which merges
+    near ends — measure in the worker or an instrumented copy, not on the posted result);
+  - on a synthetic UV sphere, every fully visible level is one closed ring.
 - **Flow:** a brute-force check that no two lines come closer than `d_test · d_sep(x)`, and that no line
   enters a region where `ρ = 0`.
 - **Stipple:** a brute-force check of the Poisson property (no two dots closer than their local `r`),
@@ -860,7 +1005,19 @@ Browser checklist for the user after each phase:
 
 ## 14. Open questions
 
-None open. Resolved 2026-09-30: `arches.pen` is back in `pen_files/`; the Halftone grid is anchored at
+Open as of 2026-10-01 — none blocks Phase 2 except the first:
+1. **Flow's type key and name.** The plan assumes `flow` / "Flow"; confirm with the user before
+   writing it (a persisted key, and "Contours" had to be renamed).
+2. **The user-facing `README.md` is out of date** in places that predate this branch (the Shading
+   section's old global thresholds, the fixed Hatch/Crosshatch/Deep shadow layer table, "textures apply
+   to fills only") and doesn't mention Tone or Isolines. Offered to the user on 2026-09-30, no answer
+   yet: bring it up to date when they ask, or at the end of a phase.
+3. **Optional tooling:** teach `double-ink.mjs` to read any layer through `layerPathD` (today it reads
+   edge `m.groups` only), so `--layer f5` works for fill layers.
+4. **Optional, user-visible:** seed the main-thread texture filters (they use `Math.random`), which
+   would let texture stacks into the goldens (§4.5).
+
+Resolved 2026-09-30: `arches.pen` is back in `pen_files/`; the Halftone grid is anchored at
 a centre point with the Circles-style gizmo (§9.1); the seed is a slider, 1–9999; and the user agreed
 with the three calls made in the revision — Halftone dots are clipped at the outline (§9.2 step 4),
 the grid anchor above, and a uniform Hatch/Circles layer's Invert shadows acting on its ground fill
@@ -877,7 +1034,7 @@ are all MIT-licensed (checked 2026-09-30); none of their code is copied (§2.8).
 |---|---|---|
 | Jobard & Lefer, *Creating Evenly-Spaced Streamlines of Arbitrary Density*, 1997 | paper | the Flow tracer (§7) |
 | [jacquemv/evenlyspacedstreamlines](https://github.com/jacquemv/evenlyspacedstreamlines) | MIT, © 2023 Vincent Jacquemet | Jobard–Lefer on triangulated surfaces with a per-triangle field; the model for §11 |
-| [vpalos/Krbn](https://github.com/vpalos/Krbn) | MIT, © 2026 Krbn contributors | curvature-following hatch: exact iso-curves on primitives (which Contours reproduces with plane slices), streamlines on meshes |
+| [vpalos/Krbn](https://github.com/vpalos/Krbn) | MIT, © 2026 Krbn contributors | curvature-following hatch: exact iso-curves on primitives (which Isolines reproduce with plane slices), streamlines on meshes |
 | [a-johanson/blender-screen-space-hatch-lines](https://github.com/a-johanson/blender-screen-space-hatch-lines) | MIT, © 2025 Ane Johanson | screen-space Jobard–Lefer over a (luminance, direction) buffer, the light-tangent field and its orientation offset (§3.4), luminance-driven Poisson stippling, nearest-neighbour scribbles smoothed with Catmull-Rom (§7, §8, §10) |
 | Bridson, *Fast Poisson Disk Sampling in Arbitrary Dimensions*, 2007 | paper | the Stipple sampler (§8) |
 | Rusinkiewicz, *Estimating Curvatures and Their Derivatives on Triangle Meshes*, 2004 | paper | the curvature field (§12) |
