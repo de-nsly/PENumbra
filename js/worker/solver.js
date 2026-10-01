@@ -57,6 +57,19 @@ const EPS_STRADDLE_PX = 0.003;
 // a legacy of splitting boundaries at g=eps.)
 const HATCH_CAP_DEFAULT = 320000;  // fallback default — see the Fill cap slider (id hatchCap) for the user-facing control
 
+/* A fill setting's axis letter is CAD, Z up — the convention the UI
+   presents everywhere (the axis gizmo, the Rotate sliders, the Z-up
+   import) — while the worker works in three.js's Y-up frame: CAD X = +X,
+   CAD Z = +Y, CAD Y = −Z (the Z-up import's own (x, y, z) → (x, z, −y)).
+   index/sign pick that internal coordinate; the sign matters wherever a
+   direction does (an isoline's level 0 sits at the axis minimum and its
+   Offset moves levels toward +axis). */
+const CAD_AXES = {
+  x: { index: 0, sign:  1 },
+  y: { index: 2, sign: -1 },
+  z: { index: 1, sign:  1 },
+};
+
 function post(msg, transfer){ if (typeof self !== 'undefined' && self.postMessage) self.postMessage(msg, transfer || []); }
 
 /* Chains the edges selected by `mask` through the mesh's own vertex
@@ -2360,9 +2373,9 @@ function generate(cam, S, shadingBuffer){
       V[0]*x+V[4]*y+V[8]*z+V[12], V[1]*x+V[5]*y+V[9]*z+V[13], V[2]*x+V[6]*y+V[10]*z+V[14]);
     const h = new Float64Array(nv);
     for (const pass of isolinesPasses){
-      const axis = pass.axis === 'x' ? 0 : pass.axis === 'z' ? 2 : 1;
+      const ax = CAD_AXES[pass.axis] || CAD_AXES.z;
       let h0 = Infinity;
-      for (let i=0; i<nv; i++){ h[i] = pos[i*3+axis]; if (h[i] < h0) h0 = h[i]; }
+      for (let i=0; i<nv; i++){ h[i] = ax.sign * pos[i*3+ax.index]; if (h[i] < h0) h0 = h[i]; }
       const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
       const offset = Number.isFinite(pass.offset) ? Math.min(1, Math.max(0, pass.offset)) : 0;
       const thr = castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off

@@ -451,8 +451,13 @@ Build `probe`/`groundProbe` once per `generate()`, and rewrite `castTest`/`groun
   beside the existing Contour edge layer (`sv`/`sh`, `chain:'contour'`, `contourPieces`…) in both the
   UI and the code. The worker leaf is `js/worker/isolines.js`. The rest of this plan still says
   "Contours" in places; read it as Isolines.
-- **Settings as specified.** Tone comes first, per the Phase 0 convention; Axis is a segmented X/Y/Z
-  toggle.
+- **Settings as specified,** except the axis convention. Tone comes first, per the Phase 0 convention.
+  Axis is a segmented X/Y/Z toggle in **CAD letters, Z up** (2026-10-01, at the user's request): the
+  convention the axis gizmo, the Rotate sliders and the Z-up import already present. The layer stores
+  the CAD letter (default `z`, vertical), and the worker converts it through `CAD_AXES` (`solver.js`):
+  CAD X = +X, CAD Z = +Y, CAD Y = −Z, the sign mattering for the level anchor and the Offset direction.
+  Flow's Axis field (§7) uses the same table. The spec's "Y is up" below is the internal frame and
+  predates this.
 - **Groundwork commit, output-neutral:**
   - `M.faceNbr` (`mesh.js`): the neighbour across each face's own edge.
   - The Fill cap value and `refineSplits` hoisted to `generate()` scope, verbatim.

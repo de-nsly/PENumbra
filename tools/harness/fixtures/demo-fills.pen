@@ -229,7 +229,7 @@
    "dash": "solid",
    "texture": [],
    "tone": "lighting",
-   "axis": "y",
+   "axis": "z",
    "offset": 0,
    "minSpacing": 1,
    "maxSpacing": 4,
