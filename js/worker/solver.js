@@ -7,7 +7,7 @@
    ================================================================ */
 import { parseSTL, parseOBJ, demoSoup } from './parsers.js';
 import { M, buildMesh, computeCornerNormals } from './mesh.js';
-import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternSegsFromTest, mergeRingPieces, flipBufferRowsY, sampleShading, packPaths } from './geom-utils.js';
+import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternSegsFromTest, mergeRingPieces, flipBufferRowsY, sampleShading, packPaths, walkCircleSplit } from './geom-utils.js';
 import { MIN_SEG, pairJunctionArms, dedupCollinear, subtractCovered, dedupCrossRunCoincident } from './dedup.js';
 import { isolineChains, assembleChain } from './isolines.js';
 import { traceStreamlines } from './streamlines.js';
@@ -202,7 +202,7 @@ function generate(cam, S, shadingBuffer){
   // {id, type, tone, field, axis, angleDeg, minS, maxS, thr, gamma,
   // minLength, creaseStop, seed, seedRandom}, stipple {id, type, tone, minS,
   // maxS, thr, gamma, shape, radius, length, strokeDir, field, axis,
-  // angleDeg, seed, seedRandom}. A missing tone (a settings blob from before
+  // angleDeg, creaseStop, seed, seedRandom}. A missing tone (a settings blob from before
   // it) reads as 'lighting'.
   // Every setting is the layer's own; groups, hatchCarrier,
   // circlePatternSegs and fills in the result are keyed by these ids.
@@ -2755,13 +2755,48 @@ function generate(cam, S, shadingBuffer){
        the page (Fixed; Hatch's angle convention), at a random angle, or
        along the Field (Flow's, turned by Angle in the surface). Where the
        field is undefined at a dot, its stroke takes the Fixed angle.
-     Posted as a `dots` payload: { circles: x,y,r } or { strokes: x,y,angle,
-     length }, angle in radians on the screen. */
+     A mark never leaves its dot's surface patch — the edges Flow's lines
+     end on (joins, 7.55): the outline over the background or a farther
+     part, another shell, and with Stop at creases a hard crease. A point of
+     a mark is on the patch when the straight walk to it from the dot stays
+     on it (markReach), in steps short enough for joins; the step that
+     leaves is bisected onto the edge. A stroke is trimmed there; a ring is
+     walked around (walkCircleSplit) and only its arcs on the patch are
+     kept — a whole ring stays a circle. A ring under half a pixel isn't
+     walked: the pen is wider than anything it could spill.
+     Posted as a `dots` payload: { circles: x,y,r (whole rings), arcs:
+     x,y,r,u0,u1 (clipped rings, u in turns) } or { strokes: x0,y0,x1,y1 }. */
   const stipplePasses = fillPasses.filter(p => p.type === 'stipple');
+  const MARK_STEP_PX = 2, MARK_CUT_STEPS = 10;   // the walk's step (joins' reach), the edge to step / 2^10
+  // The ring walk's seed pitch: an edge grazing a ring for less than this
+  // can go unseen, leaving the ring at most pitch² / (8·radius) past it —
+  // at 1 px, 0.25 px for the smallest walked ring (0.5 px) and about 0.05
+  // px for a 1 mm one; measured on the demo with 1 mm rings: 1 ring of 6547
+  // grazed 0.01 px past (3 rings at a 2 px pitch), for 30% more time.
+  const MARK_RING_SEED_PX = 1;
+  // How far (0..1) along the straight path from dot probe P to (x1, y1) the
+  // patch reaches: 1 when all the way.
+  const markReach = (joins, P, x1, y1) => {
+    const dx = x1 - P.px, dy = y1 - P.py;
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / MARK_STEP_PX));
+    let prev = P, tPrev = 0;
+    for (let k = 1; k <= n; k++){
+      const t = k / n, Q = surfaceAt(P.px + dx*t, P.py + dy*t);
+      if (Q && joins(prev, Q)){ prev = Q; tPrev = t; continue; }
+      let lo = tPrev, hi = t, loQ = prev;
+      for (let b = 0; b < MARK_CUT_STEPS; b++){
+        const m = (lo + hi) / 2, Qm = surfaceAt(P.px + dx*m, P.py + dy*m);
+        if (Qm && joins(loQ, Qm)){ lo = m; loQ = Qm; } else hi = m;
+      }
+      return lo;
+    }
+    return 1;
+  };
   for (const pass of stipplePasses){
     const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
     const stroke = pass.shape === 'stroke';
     const byField = stroke && pass.strokeDir === 'field';
+    const joins = joinsFor(pass.creaseStop !== false);
     const rand = seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1);
     const { dots, capped } = poissonDots({
       x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
@@ -2770,13 +2805,20 @@ function generate(cam, S, shadingBuffer){
     if (!dots.length) continue;
     if (!stroke){
       const r = Math.max(0.05, pass.radius || 0);
-      const circles = new Float32Array(dots.length * 3);
-      dots.forEach((dot, i) => { circles[i*3] = dot.x; circles[i*3+1] = dot.y; circles[i*3+2] = r; });
-      fills[pass.id] = { circles };
+      const circles = [], arcs = [];
+      for (const dot of dots){
+        if (r < 0.5){ circles.push(dot.x, dot.y, r); continue; }
+        const pieces = walkCircleSplit(dot.x, dot.y, r, (x, y) => markReach(joins, dot.P, x, y) >= 1, MARK_RING_SEED_PX, 0.05);
+        if (pieces.length === 1 && pieces[0][0]){ circles.push(dot.x, dot.y, r); continue; }
+        for (const [on, u0, u1] of pieces) if (on) arcs.push(dot.x, dot.y, r, u0, u1);
+      }
+      fills[pass.id] = { circles: new Float32Array(circles), arcs: new Float32Array(arcs) };
     } else {
       // Never shorter than 0.1 px, which survives the 2-decimal rounding of
       // the path data in any direction — the 0.05 mm minimum is above it
-      // unless the page is drawn at more than 0.5 mm per worker px.
+      // unless the page is drawn at more than 0.5 mm per worker px. A
+      // stroke trimmed shorter (a dot on a sliver) is centred on what is
+      // left at that length: it may cross the edge by 0.05 px at most.
       const len = Math.max(0.1, pass.length || 0);
       const fixed = (Number.isFinite(pass.angleDeg) ? pass.angleDeg : 45) * Math.PI / 180;
       const strokes = new Float32Array(dots.length * 4);
@@ -2784,7 +2826,14 @@ function generate(cam, S, shadingBuffer){
         let a = fixed;
         if (pass.strokeDir === 'random') a = rand() * Math.PI;
         else if (byField && dot.P.dx !== null) a = Math.atan2(dot.P.dy, dot.P.dx);
-        strokes[i*4] = dot.x; strokes[i*4+1] = dot.y; strokes[i*4+2] = a; strokes[i*4+3] = len;
+        const hx = Math.cos(a) * len / 2, hy = Math.sin(a) * len / 2;
+        const t1 = markReach(joins, dot.P, dot.x + hx, dot.y + hy), t0 = markReach(joins, dot.P, dot.x - hx, dot.y - hy);
+        let ax = dot.x - hx*t0, ay = dot.y - hy*t0, bx = dot.x + hx*t1, by = dot.y + hy*t1;
+        if ((t0 + t1) * len / 2 < 0.1){
+          const mx = (ax + bx) / 2, my = (ay + by) / 2, k = 0.1 / len;   // (hx, hy)·k is half of 0.1 px
+          ax = mx - hx*k; ay = my - hy*k; bx = mx + hx*k; by = my + hy*k;
+        }
+        strokes[i*4] = ax; strokes[i*4+1] = ay; strokes[i*4+2] = bx; strokes[i*4+3] = by;
       });
       fills[pass.id] = { strokes };
     }

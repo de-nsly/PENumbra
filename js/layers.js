@@ -187,7 +187,9 @@ export const LAYER_TYPES = {
   // zero-length subpath — and the pen's own width adds to it on paper. A
   // stroke's direction is Fixed (Angle on the page, as Hatch's), Random, or
   // along a Field, the same Light / Camera / Axis field Flow follows, so
-  // strokes line up with a Flow layer set the same way.
+  // strokes line up with a Flow layer set the same way. A mark is clipped at
+  // the outline, and with Stop at creases at a hard crease, as Flow's lines
+  // end there.
   stipple: { kind:'fill', name:'Stipple', geometry:'dots', host:'fillRows', pen:'p5', settings:[
     TONE_SETTING,
     { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.6,  unit:'mm', decimals:1, pass:'minS' },
@@ -207,6 +209,7 @@ export const LAYER_TYPES = {
       showIf:[STROKE_MARK, { key:'strokeDir', values:['field'] }, { key:'field', values:['axis'] }] },
     { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:45,   unit:'°',  decimals:0,
       showIf:[STROKE_MARK, { key:'strokeDir', values:['fixed', 'field'] }] },
+    { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
     { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
     { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
   ]},

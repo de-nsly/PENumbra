@@ -4,8 +4,9 @@
    pipeline: segment intersection/spatial indexing, the light-space
    shadow map, screen->world face recovery, circle/ring pattern
    walking, and shading-buffer sampling. makeLightBasis is internal to
-   buildShadowMap and not used anywhere else; walkCircleSplit is internal
-   to buildPatternSegsFromTest, which shares makeRingPiece with
+   buildShadowMap and not used anywhere else; walkCircleSplit walks a ring
+   for buildPatternSegsFromTest (and clips Stipple's circle marks), which
+   shares makeRingPiece with
    mergeRingPieces (the pass that rejoins one ring's arcs after the
    ground and model-surface walks each reported their own half).
    ================================================================ */
@@ -258,7 +259,7 @@ export function worldOnFace(f, px, py, tri, pos, sxA, syA, izA, ortho){
 // [0,1) around the loop); the wrap-around seam (u=1 meeting u=0) is
 // explicitly merged back together when both sides agree, so a run
 // spanning it doesn't get reported as two separate pieces.
-function walkCircleSplit(cx, cy, radius, testFn, seedPx, cutPx){
+export function walkCircleSplit(cx, cy, radius, testFn, seedPx, cutPx){
   const pxPerU = 2*Math.PI*radius;
   const Px = u => cx + radius*Math.cos(u*2*Math.PI);
   const Py = u => cy + radius*Math.sin(u*2*Math.PI);

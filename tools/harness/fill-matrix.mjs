@@ -26,6 +26,7 @@ import { openScene, DEFAULT_VIEWPORT } from './app.mjs';
 import { coverageCells, layerPathD, pathDLength, pathDToSegs } from './svg.mjs';
 import { fixtureFillLayers } from './fixture-defs.mjs';
 import { LAYER_TYPES } from '../../js/layers.js';
+import { marksInDots } from '../../js/fill-emit.js';
 
 const argv = process.argv.slice(2);
 const pen = argv.find(a => !a.startsWith('--'));
@@ -69,8 +70,7 @@ const views = [{ name: 'scene', theta: app.orbit.theta, phi: app.orbit.phi,
 // (Stipple) as marks.
 const elements = (m, k) => (m.circlePatternSegs && m.circlePatternSegs[k]) ? m.circlePatternSegs[k].length
   : (m.fills && m.fills[k] && m.fills[k].starts) ? m.fills[k].starts.length
-  : (m.fills && m.fills[k] && m.fills[k].circles) ? m.fills[k].circles.length/3
-  : (m.fills && m.fills[k] && m.fills[k].strokes) ? m.fills[k].strokes.length/4
+  : (m.fills && m.fills[k] && (m.fills[k].circles || m.fills[k].strokes)) ? marksInDots(m.fills[k])
   : (m.groups[k] ? m.groups[k].length/4 : 0);
 
 const out = { scene: pen, vp: DEFAULT_VIEWPORT, fills: fillIds, views: {} };

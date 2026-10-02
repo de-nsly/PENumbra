@@ -12,25 +12,24 @@
 import { appendTexturedPolylinesD, applyTextureStack, arcToBezierSegments } from './hatch-texture.js';
 import { appendPolylineD } from './chain.js';
 
-// A `dots` payload ({ circles: x,y,r triples } or { strokes: x,y,angle,
-// length quadruples }) → d tokens, one subpath per mark, counted into
-// pathStats when given. A circle mark is a whole ring, emitted exactly as a
-// Circles ring (true Béziers); a stroke mark is a two-point line centred on
-// its dot. No texture filter takes dots. Null → nothing.
+// A `dots` payload → d tokens, one subpath per mark, counted into pathStats
+// when given: { circles: x,y,r (whole rings), arcs: x,y,r,u0,u1 (rings
+// clipped at an edge, u in turns) } or { strokes: x0,y0,x1,y1 }. A ring or
+// arc is emitted exactly as a Circles piece (true Béziers); a stroke is a
+// two-point line. No texture filter takes dots. Null → nothing.
+export function marksInDots(p){
+  return !p ? 0 : (p.circles ? p.circles.length/3 : 0) + (p.arcs ? p.arcs.length/5 : 0) + (p.strokes ? p.strokes.length/4 : 0);
+}
 export function appendDotsD(d, p, pathStats){
   if (!p) return;
-  if (p.circles){
-    const pieces = [];
-    for (let i = 0; i < p.circles.length; i += 3)
-      pieces.push({ cx: p.circles[i], cy: p.circles[i+1], radius: p.circles[i+2], u0: 0, u1: 1 });
-    appendArcLayerD(d, pieces, [], { geometry: 'arcs', mmToPx: 1 }, pathStats);
-  }
-  if (p.strokes){
-    for (let i = 0; i < p.strokes.length; i += 4){
-      const x = p.strokes[i], y = p.strokes[i+1], hx = Math.cos(p.strokes[i+2]) * p.strokes[i+3] / 2, hy = Math.sin(p.strokes[i+2]) * p.strokes[i+3] / 2;
-      appendPolylineD(d, [[x - hx, y - hy], [x + hx, y + hy]], false, pathStats);
-    }
-  }
+  const pieces = [];
+  if (p.circles) for (let i = 0; i < p.circles.length; i += 3)
+    pieces.push({ cx: p.circles[i], cy: p.circles[i+1], radius: p.circles[i+2], u0: 0, u1: 1 });
+  if (p.arcs) for (let i = 0; i < p.arcs.length; i += 5)
+    pieces.push({ cx: p.arcs[i], cy: p.arcs[i+1], radius: p.arcs[i+2], u0: p.arcs[i+3], u1: p.arcs[i+4] });
+  if (pieces.length) appendArcLayerD(d, pieces, [], { geometry: 'arcs', mmToPx: 1 }, pathStats);
+  if (p.strokes) for (let i = 0; i < p.strokes.length; i += 4)
+    appendPolylineD(d, [[p.strokes[i], p.strokes[i+1]], [p.strokes[i+2], p.strokes[i+3]]], false, pathStats);
 }
 
 // A `paths` payload ({ pts: x,y pairs, starts: each path's first point,
