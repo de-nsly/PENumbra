@@ -15,9 +15,8 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-01.** All committed on `new-shading-types`; `verify-golden` identical. The user has
-browser-tested everything through Phase 2 and is happy with it; Phase 3 is built and awaits their
-browser check.
+**As of 2026-10-02.** All committed on `new-shading-types`; `verify-golden` identical. The user has
+browser-tested everything through Phase 3 and is happy with it.
 
 | | state |
 |---|---|
@@ -25,8 +24,10 @@ browser check.
 | Phase 0 (§5) | **done** — schema-built settings (slider / select / checkbox, `showIf`) and pass descriptors, the `fills` result slot, render dispatch by `geometry`, the worker's surface probe, Tone on Hatch and Circles, "Fill cap" |
 | Phase 1 (§6) | **done** — **Isolines** (planned as "Contours"), incl. CAD axis letters and Invert shadows |
 | Phase 2 (§7) | **done** — Flow (key `flow`), traced in screen space, with Light, Camera and Axis fields; fixtures and goldens |
-| Phase 3 (§8) | **built, awaiting the user's browser check** — Stipple (key `stipple`), geometry `dots`; fixture layers and goldens follow once the look is accepted (§8 note) |
-| Phases 4–7 (§9–§12) | not started — Halftone, Scribble, Flow on the surface, more fields |
+| Phase 3 (§8) | **done** — Stipple (key `stipple`), geometry `dots`, marks clipped at the outline; fixtures and goldens |
+| Horizon (§3.3) | **done** — a global toggle: the inverted ground fill of every type that fills the ground stops at the horizon or fills the page |
+| Phase 4 (§9) | **next** — Halftone |
+| Phases 5–7 (§10–§12) | not started — Scribble, Flow on the surface, more fields |
 
 ### 0.1 Decisions made after the original spec (they override it wherever it disagrees)
 
@@ -39,6 +40,9 @@ browser check.
 - **Invert shadows on every fill layer** (it reverses the earlier "new types ignore it"); a uniform
   layer ignores it on the model surface. How each type inverts: §3.3.
 - **No thinning of Isolines** where levels bunch up on paper (§6 note). Don't re-propose it.
+- **Horizon** (user, 2026-10-02): every type that fills the ground (Hatch, Circles, Flow, Stipple)
+  inverts it the same way, and a global toggle under Invert shadows decides whether that fill
+  stops at the horizon or covers the page. Off by default. §3.3 has how each type does it.
 - Naming and persisted keys are the user's call — ask before introducing a type key or renaming one.
 
 ### 0.2 What Phase 2 (Flow) started from
@@ -248,6 +252,32 @@ spacing `minS + t·(maxS − minS)`, snapped to a power-of-two multiple of `minS
   - **Halftone** inverts dot coverage (`c' = 1 − c`). To build with it.
   - Ground: a type that draws on the ground shadow inverts there the way Hatch and Circles do (fill the
     page outside the shadow). Isolines draw nothing on the ground, so their invert stays on the model.
+  - **Above the horizon, and the Horizon toggle (built 2026-10-02).** Past the horizon (the view ray
+    never meets the ground plane; in orthographic, a plane seen edge-on) there is no ground. Hatch and
+    Circles always filled it anyway, as the rest of the page. Flow and Stipple did not, because their
+    probe returned nothing there; a user's browser check found the gap. The rule is now one flag,
+    `skyFill` = Invert shadows on and **Horizon** off (`generate()` §6.95; a settings blob without
+    `horizon` reads as off, the earlier Hatch/Circles behaviour):
+    - **Circles:** the ground test's above-horizon answer is `skyFill`.
+    - **Hatch:** its inverted ground carriers already cover the page. With Horizon on, they are
+      clipped by one more half-plane, the ground plane's depth key above zero: in perspective,
+      1/distance on a plane is affine in screen space and reaches zero exactly on the horizon line.
+      Orthographic has no horizon, so the row is skipped there.
+    - **Flow and Stipple** (the shared probe, §7.55): past the horizon is ground with ink
+      (`rho = 1`) while `skyFill`, else nothing. `surfaceAt` counts it as the ground's patch, so
+      lines and marks cross the horizon, or with Horizon on stop at it like any edge.
+    - **Flow's direction past the horizon:** the ground's lines are carried on through their
+      vanishing point. On the plane the field is one 3D direction `d0` — the light's or the Axis';
+      the Camera field takes the light's there — and every ground line along it passes through the
+      vanishing point of `d0`. So a line crossing the horizon continues straight, and only the
+      vanishing point itself has no direction. When it's at infinity (orthographic, or `d0` parallel
+      to the screen) the direction is constant. The other option, parallel screen lines, was
+      declined: it would break visibly along the horizon.
+
+    Goldens: Hatch and Circles unchanged. Flow's `f7`/`f8` changed only at all+invert, axis+Z (the
+    edge-on view, now filled like Circles). The fill matrix gained a low perspective view with the
+    horizon on the page and an all+invert+horizon configuration, where Hatch, Circles, Flow and
+    Stipple all stop at the horizon and Isolines are unchanged.
 - **`tone: uniform`** draws the whole visible model surface at Min spacing (Halftone: at its largest
   dot), ignoring lighting, cast shadow and "Below". The ground shadow still draws only where the ground
   is in shadow, because the ground has no surface of its own to fill. On Hatch and Circles, uniform also
@@ -881,9 +911,10 @@ paper, which is what the plot needs.
 
 ## 8. Phase 3 — Stipple
 
-**BUILT 2026-10-01, awaiting the user's browser check;** fixture layers and their goldens come after
-it. Type key `stipple`, name "Stipple" (user, 2026-10-01). What was built, and how it differs from the
-spec below:
+**DONE 2026-10-02**, browser-tested by the user. Type key `stipple`, name "Stipple" (user,
+2026-10-01). Fixture layers `f9` (0.4 mm circle marks with lighting) and `f10` (strokes along the
+camera field, uniform) joined the goldens with the Horizon change (§3.3). What was built, and how it
+differs from the spec below:
 1. **Shared probe** (`e9fe2eb`, output-neutral, Flow's goldens included): Flow's probe moved out of
    its block into `samplerFor(pass, wantDir)` (`generate()` §7.55). Stipple therefore samples exactly
    the same tone (Gamma, Invert's complement, uniform, the density floor, the ground shadow) and the
@@ -947,8 +978,9 @@ spec below:
      radius.
    - **Help text** about the pen width adding to a mark's size isn't shown, because the schema has
      no help-text field. It's in the schema comment and this note.
-3. **Still to do:** once the user accepts the look, fixture layers with fixed seeds (a circle mark
-   with lighting, a stroke mark along a field) and their goldens, in their own commit (§13).
+3. **Fixtures:** `f9` and `f10` above, captured with the Horizon goldens. The fill matrix's
+   coverage-total code had to stop spreading a layer's segments into `push(...)`, which overflowed
+   the call stack on a Stipple layer.
 
 Verified headlessly:
 - the spacing, as a unit test on `poisson.js` with synthetic density fields (uniform, a gradient,

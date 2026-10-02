@@ -33,8 +33,10 @@ Curves, Circles, a shading matrix), Phase 0 (§5: schema-built settings and pass
 `fills` result slot, the worker's surface probe, Tone on every fill layer) and Phase 1 (§6: the
 Isolines type, `js/worker/isolines.js`, with CAD-letter axes and Invert shadows) and Phase 2 (§7:
 the Flow type, `js/worker/streamlines.js`, seeded by `js/worker/random.js`, with Light, Camera and
-Axis fields). Phase 3, Stipple (§8: `js/worker/poisson.js`, geometry `dots`), is built and awaits the
-user's browser check; its fixture goldens follow once the look is accepted.
+Axis fields) and Phase 3 (§8: the Stipple type, `js/worker/poisson.js`, geometry `dots`, marks
+clipped at the outline). Also global since then: the **Horizon** toggle (under Invert shadows) — the
+inverted ground fill of Hatch, Circles, Flow and Stipple stops at the horizon instead of filling the
+page (`skyFill` in `generate()`). Phase 4, Halftone (§9), is next.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
@@ -50,7 +52,8 @@ There is no lint or build step. Two checks:
    node tools/harness/verify-golden.mjs
    ```
    must end with `RESULT: all golden outputs identical`. It covers every layer the app draws (edges,
-   Curves, Hatch, Circles, Isolines, Flow — the fill layers under six shadow configurations) on the built-in demo
+   Curves, Hatch, Circles, Isolines, Flow, Stipple — the fill layers under seven shadow configurations,
+   Horizon included) on the built-in demo
    mesh, the committed fixtures in `tools/harness/fixtures/`, and `pen_files/arches.pen` (a local
    file, not in the repo; the run skips it when absent). Any refactor that is meant to be
    output-neutral must pass this. `tools/harness/README.md` documents the other
