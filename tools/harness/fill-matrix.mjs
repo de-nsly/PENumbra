@@ -39,21 +39,26 @@ if (!pen || outAt < 0){
 /* The shadow configurations (§4.3 of the plan). Each sets all four
    toggles, so nothing is inherited from the scene. */
 const CONFIGS = [
-  { name: 'soft',       softShadows: true,  castShadows: false, groundShadow: false, invertShadows: false },
-  { name: 'soft+cast',  softShadows: true,  castShadows: true,  groundShadow: false, invertShadows: false },
-  { name: 'castOnly',   softShadows: false, castShadows: true,  groundShadow: false, invertShadows: false },
-  { name: 'all',        softShadows: true,  castShadows: true,  groundShadow: true,  invertShadows: false },
-  { name: 'all+invert', softShadows: true,  castShadows: true,  groundShadow: true,  invertShadows: true },
-  { name: 'groundOnly', softShadows: false, castShadows: false, groundShadow: true,  invertShadows: false },
+  { name: 'soft',       softShadows: true,  castShadows: false, groundShadow: false, invertShadows: false, horizon: false },
+  { name: 'soft+cast',  softShadows: true,  castShadows: true,  groundShadow: false, invertShadows: false, horizon: false },
+  { name: 'castOnly',   softShadows: false, castShadows: true,  groundShadow: false, invertShadows: false, horizon: false },
+  { name: 'all',        softShadows: true,  castShadows: true,  groundShadow: true,  invertShadows: false, horizon: false },
+  { name: 'all+invert', softShadows: true,  castShadows: true,  groundShadow: true,  invertShadows: true,  horizon: false },
+  { name: 'groundOnly', softShadows: false, castShadows: false, groundShadow: true,  invertShadows: false, horizon: false },
+  // The inverted ground fill stopping at the horizon (the Horizon toggle).
+  { name: 'all+invert+horizon', softShadows: true, castShadows: true, groundShadow: true, invertShadows: true, horizon: true },
 ];
 // The scene's own camera plus three of sweep.mjs's views: one exact
 // axis-aligned orthographic pole and two generic ones (one ortho, one
-// perspective — sweep's own rule: theta < 200° is ortho).
+// perspective — sweep's own rule: theta < 200° is ortho) — and a low
+// perspective view just above the ground, the one view with the horizon
+// on the page (what the Horizon toggle acts on).
 const D = Math.PI/180;
 const VIEWS = [
   { name: 'axis+Z',     theta: 0,      phi: 90*D,  pole: 0, ortho: true },
   { name: 'gen63_72',   theta: 63*D,   phi: 72*D,  pole: 0, ortho: true },
   { name: 'gen214_115', theta: 214*D,  phi: 115*D, pole: 0, ortho: false },
+  { name: 'low40_81',   theta: 40*D,   phi: 81*D,  pole: 0, ortho: false },
 ];
 
 const app = await openScene(pen, { viewport: DEFAULT_VIEWPORT });
@@ -86,7 +91,7 @@ for (const cfg of CONFIGS){
     for (const k of fillIds){
       const d = layerPathD(m, k, { mmToPx });
       const segs = pathDToSegs(d);
-      everything.push(...segs);
+      for (const v of segs) everything.push(v);   // not push(...segs): a Stipple layer's segments overflow the call stack
       rec[k] = { hash: createHash('sha1').update(d).digest('hex').slice(0, 12),
                  segs: elements(m, k), len: +pathDLength(d).toFixed(4), cov: coverageCells(segs).size };
     }

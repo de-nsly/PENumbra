@@ -13,7 +13,9 @@
      and one Circles layer with Tone: uniform; then two Isolines layers
      (the default vertical axis with lighting; X, uniform, with an offset);
      then two Flow layers with fixed seeds (the light field with lighting;
-     the camera field, uniform, at an angle).
+     the camera field, uniform, at an angle); then two Stipple layers with
+     fixed seeds (circle marks with lighting; strokes along the camera
+     field, uniform).
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),
@@ -42,6 +44,11 @@ export function fixtureFillLayers(){
     // lighting, and the camera field, uniform, turned by an angle.
     newFillLayer('flow',     'f7', { on: true, seed: 1 }),
     newFillLayer('flow',     'f8', { on: true, tone: 'uniform', field: 'camera', angleDeg: 30, minSpacing: 1.5, seed: 7 }),
+    // Stipple (plan §8), each with a fixed seed: circle marks with lighting
+    // (big enough rings to be clipped at the outline), and stroke marks along
+    // the camera field, uniform.
+    newFillLayer('stipple',  'f9',  { on: true, minSpacing: 1, radius: 0.4, seed: 1 }),
+    newFillLayer('stipple',  'f10', { on: true, tone: 'uniform', shape: 'stroke', strokeDir: 'field', field: 'camera', length: 1.5, minSpacing: 1.5, seed: 3 }),
   ];
 }
 export const FIXTURE_FILL_IDS = fixtureFillLayers().map(L => L.id);

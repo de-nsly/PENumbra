@@ -48,9 +48,12 @@ layer the app draws is covered, except the two things in the last section:
   SHA-256, in `golden/combined-sha256.txt`.
 - **fill matrix** — `fill-matrix.mjs`, golden `golden/fills-<scene>.json`:
   every enabled fill layer (four Hatch, three Circles, two Isolines, two
-  Flow, with Tone: uniform among them — `fixture-defs.mjs`)
-  under six shadow configurations (Soft / Soft+Cast / Cast only / all /
-  all+Invert / Ground only, Flat shading) at four views.
+  Flow, two Stipple, with Tone: uniform among them — `fixture-defs.mjs`)
+  under seven shadow configurations (Soft / Soft+Cast / Cast only / all /
+  all+Invert / Ground only / all+Invert+Horizon, Flat shading) at five
+  views, one of them a low perspective view with the horizon on the page.
+  About four minutes per scene — the inverted Flow and Stipple fills of a
+  whole page are the slow solves.
 
 A new check starts with no golden; `--capture-missing` writes the goldens
 that don't exist yet and never overwrites one that does, so adding coverage
@@ -81,9 +84,11 @@ are ordinary version-2 scenes and open in the app.
   Hatch at 45° and 135°, a third at 217° with its own spacing, Circles at
   the page centre, a second Circles layer off-centre with its own spacing,
   one Hatch and one Circles layer with Tone: uniform, two Isolines layers
-  (the vertical axis with lighting; X axis, uniform, offset), and two Flow
+  (the vertical axis with lighting; X axis, uniform, offset), two Flow
   layers with fixed seeds (the light field with lighting; the camera field,
-  uniform, at 30°).
+  uniform, at 30°), and two Stipple layers with fixed seeds (0.4 mm circle
+  marks with lighting, big enough to be clipped at the outline; strokes
+  along the camera field, uniform).
 
 ## Usage
 
