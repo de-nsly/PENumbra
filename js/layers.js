@@ -197,7 +197,7 @@ export const LAYER_TYPES = {
     { key:'shape',      label:'Mark', kind:'select', def:'circle',
       options:[{ value:'circle', label:'Circle' }, { value:'stroke', label:'Stroke' }] },
     { key:'radius',     label:'Radius',      min:0.05, max:2,   step:0.05, def:0.15, unit:'mm', decimals:2, showIf:CIRCLE_MARK },
-    { key:'length',     label:'Length',      min:0.2,  max:5,   step:0.1,  def:1,    unit:'mm', decimals:1, showIf:STROKE_MARK },
+    { key:'length',     label:'Length',      min:0.05, max:5,   step:0.05, def:1,    unit:'mm', decimals:2, showIf:STROKE_MARK },
     { key:'strokeDir',  label:'Direction', kind:'select', def:'fixed',
       options:[{ value:'fixed', label:'Fixed' }, { value:'random', label:'Random' }, { value:'field', label:'Field' }],
       showIf:STROKE_MARK },

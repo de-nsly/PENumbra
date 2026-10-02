@@ -910,8 +910,9 @@ spec below:
      hexagonal packing) for 25–45% more time.
    - **Marks:** a circle mark is a whole ring, emitted exactly as a Circles ring (`appendArcLayerD`,
      four Béziers). A stroke mark is a two-point subpath centred on its dot. Neither can be
-     zero-length: the schema minimums (0.05 mm radius, 0.2 mm length) are far above the 0.01 px
-     rounding.
+     zero-length: the schema minimums are 0.05 mm for both radius and length — the length lowered
+     from 0.2 mm at the user's request (2026-10-02), for a stroke that reads almost as a dot — and
+     the worker floors a stroke at 0.1 px, which survives the 2-decimal rounding in any direction.
    - **Not done:** marks are not clipped at the outline, so a stroke near it can poke past by up to
      half its length. The spec doesn't ask for clipping; raise it if it shows in a plot.
    - **Help text** about the pen width adding to a mark's size isn't shown, because the schema has

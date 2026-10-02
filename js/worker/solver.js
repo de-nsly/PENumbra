@@ -2757,6 +2757,9 @@ function generate(cam, S, shadingBuffer){
       dots.forEach((dot, i) => { circles[i*3] = dot.x; circles[i*3+1] = dot.y; circles[i*3+2] = r; });
       fills[pass.id] = { circles };
     } else {
+      // Never shorter than 0.1 px, which survives the 2-decimal rounding of
+      // the path data in any direction — the 0.05 mm minimum is above it
+      // unless the page is drawn at more than 0.5 mm per worker px.
       const len = Math.max(0.1, pass.length || 0);
       const fixed = (Number.isFinite(pass.angleDeg) ? pass.angleDeg : 45) * Math.PI / 180;
       const strokes = new Float32Array(dots.length * 4);
