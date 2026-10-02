@@ -902,8 +902,16 @@ spec below:
      angle. Random draws from the layer's seeded generator.
    - **`showIf` takes a list** of conditions that must all hold. The Field toggle shows only for
      Mark = Stroke *and* Direction = Field.
-   - **Spacing:** a candidate is kept only clear of `max(r_candidate, r_neighbour)`, as specified,
-     with the grid queried out to the widest spacing kept so far.
+   - **Spacing: a candidate is kept clear of its OWN spacing only** (
+     2026-10-02, after the user's browser check). The spec's `max(r_candidate, r_neighbour)` was
+     built first and cut half-disc holes out of dark areas. A sparse dot at the edge of a dark area
+     (the lit pedestal top beside its dark front face, or its cast-shadow band) forbade dark dots
+     within its own wide spacing. On a hard tone step over 20 seeds, the dark side's density next
+     to the boundary fell to 0.55 of its interior. With each dot's own spacing it never falls
+     below 0.99: the dark area fills right up to the edge, and the sparse side keeps one sparse
+     spacing off it, its normal gap. Flow's tracer already used this rule. The guarantee is now
+     that every dot is at least its own spacing from every dot kept before it, so any two dots
+     are at least the smaller of their spacings apart, and never closer than Min spacing.
    - **Seeding:** the seed grid is at 2 × Min spacing, like Flow's, not Max spacing, so small
      shadow islands are reached. Seeds are tried in a seeded random order with jitter.
    - **20 candidates per dot**, not Bridson's 30. 30 was measured: 2.5% more dots (0.54 vs 0.53 of a
@@ -921,9 +929,11 @@ spec below:
    with lighting, a stroke mark along a field) and their goldens, in their own commit (§13).
 
 Verified headlessly:
-- the Poisson property, as a unit test on `poisson.js` with synthetic density fields (uniform, a
-  gradient, checkerboard islands of no ink): every pair at least `max(r_i, r_j)` apart (ratio
-  ≥ 1.0000), no dot in zero ink, 0.53–0.57 of a hexagonal packing at the local spacing;
+- the spacing, as a unit test on `poisson.js` with synthetic density fields (uniform, a gradient,
+  checkerboard islands of no ink, a hard step): every dot at least its own spacing from every
+  earlier dot (ratio ≥ 1.000), no dot in zero ink, 0.53–0.57 of a hexagonal packing at the local
+  spacing; on the step, the dark side's edge density at least 0.99 of its interior over 20 seeds
+  (0.55 under the first, `max`, rule);
 - the same seed gives the identical plot, and another seed a different one;
 - Smooth shading with synthetic buffers: 78k / 13k / 0 dots for brightness 0.05 / 0.5 / 0.95;
 - the look of circle, Fixed, Random and Field (Camera) strokes, and Invert with Ground shadow.
@@ -970,6 +980,7 @@ Variable-radius Poisson disk sampling (Bridson's algorithm) in screen px:
 - **Radius:** each point `x` carries `r(x) = minS / ρ(x)`.
 - **Candidates:** drawn from the annulus `[r, 2r]` around an active point, up to 30 tries each. A
   candidate is accepted if `ρ > 0` there and no neighbour lies within `max(r(candidate), r(neighbour))`.
+  **(Changed 2026-10-02: within `r(candidate)` only, and 20 tries — see the note above.)**
 - **Acceleration grid:** cell size `minS/√2`.
 - **Seeding:** a single start point can't reach separate dark areas across empty regions. A jittered grid
   of seed candidates, at Max-spacing pitch, restarts the process wherever an unclaimed valid seed

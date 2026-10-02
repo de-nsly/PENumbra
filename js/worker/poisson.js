@@ -13,9 +13,14 @@
 
    Spacing: a dot where the density is rho wants its neighbours
    r = minSep / rho away. A candidate is kept only if no dot lies closer
-   than the larger of its own r and that dot's — so two dots are always at
-   least the wider of their two spacings apart, and never closer than
-   minSep.
+   than its OWN r — so every dot is at least its own spacing from every dot
+   kept before it, any two are at least the smaller of their two spacings
+   apart, and none closer than minSep. Flow's tracer uses the same rule.
+   Not the larger of the two spacings (the plan's first spec): a sparse dot
+   at the edge of a dark area then forbade dark dots within its own wide
+   spacing and punched a half-disc out of the dark area beside it. With
+   each dot's own spacing, a dark area fills right up to the edge, and the
+   sparse side keeps its dots one sparse spacing off it — its normal gap.
 
    Growth, as Bridson: an active dot tries up to TRIES candidates in the
    annulus [r, 2r] around it (uniform by area); the first that fits is kept
@@ -44,18 +49,16 @@ export function poissonDots(o){
   const gw = Math.max(1, Math.ceil((x1 - x0) / cell)), gh = Math.max(1, Math.ceil((y1 - y0) / cell));
   const head = new Int32Array(gw * gh).fill(-1);
   const dx = [], dy = [], dr = [], next = [], dots = [];
-  let rMax = 0;
-  // Whether a dot lies closer to (x, y) than max(r, its own spacing) — with
-  // r = 0, closer than its own spacing; `floor` alone (no per-dot spacing)
-  // is the cheap pre-test every candidate gets before it is probed.
-  const blocked = (x, y, r, floorOnly) => {
-    const R = floorOnly ? r : Math.max(r, rMax);
-    const ca = Math.max(0, Math.floor((x - R - x0) / cell)), cb = Math.min(gw - 1, Math.floor((x + R - x0) / cell));
-    const ra = Math.max(0, Math.floor((y - R - y0) / cell)), rb = Math.min(gh - 1, Math.floor((y + R - y0) / cell));
+  // Whether a dot lies closer to (x, y) than r. With r = minSep it is the
+  // cheap pre-test every candidate gets before it is probed (no spacing is
+  // narrower); with the candidate's own spacing, the test itself.
+  const blocked = (x, y, r) => {
+    const ca = Math.max(0, Math.floor((x - r - x0) / cell)), cb = Math.min(gw - 1, Math.floor((x + r - x0) / cell));
+    const ra = Math.max(0, Math.floor((y - r - y0) / cell)), rb = Math.min(gh - 1, Math.floor((y + r - y0) / cell));
     for (let cy = ra; cy <= rb; cy++) for (let cx = ca; cx <= cb; cx++){
       for (let i = head[cy * gw + cx]; i >= 0; i = next[i]){
-        const ex = dx[i] - x, ey = dy[i] - y, need = floorOnly ? r : Math.max(r, dr[i]);
-        if (ex * ex + ey * ey < need * need) return true;
+        const ex = dx[i] - x, ey = dy[i] - y;
+        if (ex * ex + ey * ey < r * r) return true;
       }
     }
     return false;
@@ -66,18 +69,17 @@ export function poissonDots(o){
     const i = dx.length, c = Math.min(gw - 1, Math.max(0, Math.floor((x - x0) / cell))) +
       gw * Math.min(gh - 1, Math.max(0, Math.floor((y - y0) / cell)));
     dx.push(x); dy.push(y); dr.push(r); next.push(head[c]); head[c] = i;
-    if (r > rMax) rMax = r;
     dots.push({ x, y, P });
     active.push(i);
     if (dots.length > cap) capped = true;
   };
   // A dot at (x, y) if one fits there.
   const tryAt = (x, y) => {
-    if (!inDomain(x, y) || blocked(x, y, minSep, true)) return false;
+    if (!inDomain(x, y) || blocked(x, y, minSep)) return false;
     const P = probe(x, y);
     if (!P || !(P.rho > 0)) return false;
     const r = minSep / P.rho;
-    if (blocked(x, y, r, false)) return false;
+    if (blocked(x, y, r)) return false;
     keep(x, y, P, r);
     return true;
   };
