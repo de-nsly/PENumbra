@@ -902,8 +902,8 @@ spec below:
      angle. Random draws from the layer's seeded generator.
    - **`showIf` takes a list** of conditions that must all hold. The Field toggle shows only for
      Mark = Stroke *and* Direction = Field.
-   - **Spacing: a candidate is kept clear of its OWN spacing only** (
-     2026-10-02, after the user's browser check). The spec's `max(r_candidate, r_neighbour)` was
+   - **Spacing: a candidate is kept clear of its OWN spacing only** (`be79100`, 2026-10-02,
+     after the user's browser check). The spec's `max(r_candidate, r_neighbour)` was
      built first and cut half-disc holes out of dark areas. A sparse dot at the edge of a dark area
      (the lit pedestal top beside its dark front face, or its cast-shadow band) forbade dark dots
      within its own wide spacing. On a hard tone step over 20 seeds, the dark side's density next
