@@ -99,8 +99,11 @@ export const SETTINGS = [
   range('curveSurfTol', { unit:'', decimals:4 }),
   /* ---- shadows ---- */
   chk('softShadows',   { onRestore: [syncShadowUI, syncSoftShadowsUI] }),
-  chk('invertShadows'),
+  chk('invertShadows', { onRestore: syncShadowUI }),
   chk('castShadows',   { onRestore: [syncShadowUI, syncShadowCasting] }),
+  // The inverted ground fill stops at the horizon (on) or fills the page
+  // (off, and for a scene saved before it existed).
+  chk('horizon'),
   chk('groundShadow',  { onRestore: [syncShadowUI, syncShadowCasting, syncGroundCatcher] }),
   range('shadowBudget', { presets: SHADOW_BUDGET_PRESETS }),
   range('groundOff', { unit:'%', onRestore: syncGroundCatcher }),

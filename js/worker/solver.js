@@ -2105,8 +2105,14 @@ function generate(cam, S, shadingBuffer){
          full printable page once computePaperLayout's contain-fit
          transform is applied (see its own comment in gatherSettings(),
          js/panel-controls.js); the plain viewport rectangle for a stale
-         settings blob that arrives without it. */
+         settings blob that arrives without it.
+       skyFill — whether the inverted ground fill goes on past the horizon
+         (NO_GROUND), over the rest of the page: Invert shadows on and the
+         Horizon toggle off (a settings blob without it reads as off, the
+         behaviour from before it). Hatch's analytic ground fill keeps the
+         same rule by clipping its carriers at the horizon line (8). */
   const castSm = (S.shadow && S.shadow.on) ? sharedShadowMap : null;
+  const skyFill = !!S.invertShadows && !S.horizon;
   const modelProbe = (px, py) => {
     const hit = pickVisibleFace(px, py);
     if (!hit) return null;
@@ -2299,8 +2305,9 @@ function generate(cam, S, shadingBuffer){
         // same invert negation as a real result, not an unconditional
         // false: otherwise every such point stays permanently blank even
         // when inverted, which is exactly the leftover horizon/near-plane
-        // cutoff this was meant to fix.
-        if (w === NO_GROUND) return S.invertShadows;
+        // cutoff this was meant to fix. Horizon on: no ground there, no fill
+        // (skyFill).
+        if (w === NO_GROUND) return skyFill;
         const result = groundShadowed(w);
         return S.invertShadows ? !result : result;
       };
@@ -2634,7 +2641,9 @@ function generate(cam, S, shadingBuffer){
       }
       if (!groundOn) return null;
       const w = groundProbe(px, py);
-      return (!w || w === NO_GROUND) ? null : { ground: true, f: -1, px, py };
+      // Past the horizon is more of the ground's patch while the inverted
+      // ground fill reaches there (skyFill), else nothing.
+      return (!w || (w === NO_GROUND && !skyFill)) ? null : { ground: true, f: -1, px, py };
     };
     samplerFor = (pass, wantDir) => {
       const cnR = wantDir ? cornerNormals() : null;
@@ -2690,6 +2699,33 @@ function generate(cam, S, shadingBuffer){
         const d = (g && strokeDir(n, g, corners, wts)) || strokeDir(n, light, corners, wts);
         return d ? screenDir(w, d) : null;
       };
+      /* Past the horizon (skyFill) there is no ground point to read the field
+         at, so the ground's own lines are carried on through their vanishing
+         point. On the plane the field's direction d0 is one direction (the
+         light's, or the Axis'; the Camera field, which varies over the plane,
+         takes the light's here), and every ground line along it runs through
+         the vanishing point of d0: a line crossing the horizon goes on
+         straight, and only the vanishing point itself has no direction. In
+         orthographic (or with d0 parallel to the screen) the vanishing point
+         is at infinity and the direction is one screen direction. */
+      let skyDir = null;
+      if (wantDir && skyFill && groundOn){
+        const d0 = (axis && strokeDir(GROUND_N, axis, GROUND_CORNERS, GROUND_W)) || strokeDir(GROUND_N, light, GROUND_CORNERS, GROUND_W);
+        if (d0){
+          const a = V[0]*d0[0]+V[4]*d0[1]+V[8]*d0[2], b = V[1]*d0[0]+V[5]*d0[1]+V[9]*d0[2], c = V[2]*d0[0]+V[6]*d0[1]+V[10]*d0[2];
+          const cx = P[0]*a+P[4]*b+P[8]*c, cy = P[1]*a+P[5]*b+P[9]*c, cw = P[3]*a+P[7]*b+P[11]*c;
+          if (Math.abs(cw) <= 1e-9 * (Math.abs(cx) + Math.abs(cy))){
+            const l = Math.hypot(cx*W, cy*H), ux = cx*W/l, uy = -cy*H/l;
+            skyDir = () => [ux, uy];
+          } else {
+            const vx = (cx/cw*0.5+0.5)*W, vy = (0.5-cy/cw*0.5)*H;
+            skyDir = (px, py) => {
+              const ex = vx-px, ey = vy-py, l = Math.hypot(ex, ey);
+              return l > 1e-6 ? [ex/l, ey/l] : null;
+            };
+          }
+        }
+      }
       return (px, py) => {
         const hit = modelProbe(px, py);
         let rho, w, d = null, ground = false;
@@ -2713,9 +2749,17 @@ function generate(cam, S, shadingBuffer){
         } else {
           if (!groundOn) return null;
           w = groundProbe(px, py);
-          if (!w || w === NO_GROUND) return null;
-          rho = groundShadowed(w) !== !!S.invertShadows ? 1 : 0;
-          if (wantDir && rho > 0) d = dirAt(w, GROUND_N, GROUND_CORNERS, GROUND_W);
+          if (!w) return null;
+          if (w === NO_GROUND){
+            // Past the horizon: never in shadow, so inverted it is ink —
+            // unless Horizon keeps the fill on the ground plane (skyFill).
+            if (!skyFill) return null;
+            rho = 1;
+            if (skyDir) d = skyDir(px, py);
+          } else {
+            rho = groundShadowed(w) !== !!S.invertShadows ? 1 : 0;
+            if (wantDir && rho > 0) d = dirAt(w, GROUND_N, GROUND_CORNERS, GROUND_W);
+          }
           ground = true;
         }
         return { rho, dx: d ? d[0] : null, dy: d ? d[1] : 0, ground, f: hit ? hit.f : -1, px, py };
@@ -3213,6 +3257,12 @@ function generate(cam, S, shadingBuffer){
           let vt0=-1/0, vt1=1/0, cur=0;
           if (inv){
             const rows = [[nx*cc-pb.x0,dx],[pb.x1-nx*cc,-dx],[ny*cc-pb.y0,dy],[pb.y1-ny*cc,-dy]];
+            // Horizon (skyFill off): the fill stays on the ground plane. Its
+            // depth key (1/distance, affine in screen space) falls to zero
+            // exactly on the horizon line, so the plane is where it is above
+            // zero — one more half-plane. Perspective only: an orthographic
+            // view has no horizon.
+            if (!skyFill && !ortho) rows.push([GS.A*nx*cc + GS.B*ny*cc + GS.C, GS.A*dx + GS.B*dy]);
             let onPage=true;
             for (const [f0,df] of rows){
               if (Math.abs(df) < 1e-12){ if (f0 < 0){ onPage=false; break; } continue; }

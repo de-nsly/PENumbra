@@ -447,8 +447,13 @@
           <input type="checkbox" id="invertShadows">
           Invert shadows</label>
       </div>
-      <label class="chk"><input type="checkbox" id="castShadows">
-        Cast shadows</label>
+      <div class="chkRow">
+        <label class="chk"><input type="checkbox" id="castShadows">
+          Cast shadows</label>
+        <label class="chk" id="horizonRow" title="With Ground shadow and Invert shadows on: the inverted ground fill stops at the horizon, like a ground plane, instead of filling the whole page. Perspective only — an orthographic view has no horizon.">
+          <input type="checkbox" id="horizon">
+          Horizon</label>
+      </div>
       <label class="chk"><input type="checkbox" id="groundShadow">
         Ground shadow</label>
       <div class="ctl ctlDisabled" id="shadowBudgetCtl">

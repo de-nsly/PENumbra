@@ -263,6 +263,10 @@ export function gatherSettings(){
     // shadow's own hatch/circles (off-mesh, on the paper) don't read this —
     // see the worker's ground-shadow code paths.
     invertShadows: $('invertShadows').checked,
+    // With Invert shadows and Ground shadow: the inverted ground fill stops
+    // at the horizon (true) or fills the page above it too (false) — every
+    // fill type that fills the ground (Hatch, Circles, Flow, Stipple).
+    horizon: $('horizon').checked,
     // The worker-px rectangle whose image, under computePaperLayout's own
     // contain-fit transform (page_mm = offX + px*scale), lands exactly on
     // the full margin-inset printable page — i.e. the inverse of that
@@ -338,6 +342,11 @@ export function syncShadowUI(){
   const anyShadow = $('softShadows').checked || $('castShadows').checked || $('groundShadow').checked;
   $('invertShadowsRow').classList.toggle('ctlDisabled', !anyShadow);
   $('invertShadows').disabled = !anyShadow;
+  // Horizon only shapes the inverted ground fill — inert unless both Invert
+  // shadows and Ground shadow are on. Left checked or not, like Invert.
+  const horizonLive = anyShadow && $('invertShadows').checked && $('groundShadow').checked;
+  $('horizonRow').classList.toggle('ctlDisabled', !horizonLive);
+  $('horizon').disabled = !horizonLive;
 }
 // The Lines-section sliders that belong to one layer group each, faded
 // out while that group draws nothing at all — the same treatment (and the same
@@ -548,6 +557,7 @@ export function initPanelControls(){
   $('softShadows').addEventListener('change', syncShadowUI);
   $('castShadows').addEventListener('change', syncShadowUI);
   $('groundShadow').addEventListener('change', syncShadowUI);
+  $('invertShadows').addEventListener('change', syncShadowUI);
   syncShadowUI();   // sets the initial disabled state at load
   syncLineLayerUI();
   updateTextureGizmo();
