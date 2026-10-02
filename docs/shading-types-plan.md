@@ -921,8 +921,30 @@ spec below:
      zero-length: the schema minimums are 0.05 mm for both radius and length — the length lowered
      from 0.2 mm at the user's request (2026-10-02), for a stroke that reads almost as a dot — and
      the worker floors a stroke at 0.1 px, which survives the 2-decimal rounding in any direction.
-   - **Not done:** marks are not clipped at the outline, so a stroke near it can poke past by up to
-     half its length. The spec doesn't ask for clipping; raise it if it shows in a plot.
+   - **Marks are clipped at the outline** (`c338be9` + `41a55db`, 2026-10-02, the user's request
+     after their browser check; the spec didn't ask for it). A mark never leaves its dot's surface
+     patch — the edges Flow's lines end on. Flow's `joins` moved into the shared block (§7.55,
+     output-neutral) next to a new `surfaceAt`. A new **Stop at creases** checkbox (default on,
+     like Flow's) adds hard creases to those edges.
+     - A point of a mark is on the patch when the straight walk to it from the dot stays on it, in
+       2 px steps (what `joins` is made for), with the leaving step bisected onto the edge
+       (`markReach`).
+     - Strokes are trimmed on each half.
+     - Rings are walked with `walkCircleSplit` (exported from `geom-utils.js`) at a 1 px seed pitch;
+       only their arcs on the patch are posted. Rings under half a pixel (the 0.15 mm default)
+       aren't walked: the pen is wider than any spill.
+     - The `dots` payload became `{ circles: x,y,r, arcs: x,y,r,u0,u1 }` or
+       `{ strokes: x0,y0,x1,y1 }` (§5.4's centre/angle/length strokes predate it).
+
+     Checked with an instrumented worker copy that samples every posted mark every 0.25 px against
+     its dot's shell:
+     - strokes: no crossings on the demo (random, and camera field with Invert + Ground), arches
+       and the knot;
+     - rings: 1 of 6547 on the demo with 1 mm rings, a 0.01 px graze. A graze shorter than the seed
+       pitch can stray at most pitch² / (8·radius); at a 2 px pitch, 3 rings strayed.
+
+     Cost: about 30% more on rings big enough to walk (156 vs 120 ms); nothing for the default
+     radius.
    - **Help text** about the pen width adding to a mark's size isn't shown, because the schema has
      no help-text field. It's in the schema comment and this note.
 3. **Still to do:** once the user accepts the look, fixture layers with fixed seeds (a circle mark
@@ -952,6 +974,7 @@ of four (radial error under 2% of the radius) — not done, so the marks stay tr
 - Seed and New seed each generate;
 - Tone, Gamma, Below; Flat vs Smooth shading; Soft, Cast, Ground and Invert shadows;
 - the Texture tab offers no filters for a Stipple layer;
+- large rings and long strokes stop at the outline and, with Stop at creases, at hard creases;
 - Add to Layout; export in both modes, with the plot sort, and a `.pen` round trip;
 - the Blender import of an exported file (circle marks are four-Bézier rings; stroke marks are
   two-point paths).
