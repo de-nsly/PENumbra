@@ -2509,7 +2509,8 @@ function generate(cam, S, shadingBuffer){
     }
   }
 
-  /* 7.55 · the point-sampled fill types' probe (Flow 7.6, Stipple 7.7) —
+  /* 7.55 · the point-sampled fill types' probe (Flow 7.6, Stipple 7.7), and
+     the surface-patch test both stop at (joinsFor, surfaceAt — below).
      samplerFor(pass, wantDir) builds probe(px, py) for one pass: what is
      there — the visible model face or, with Ground shadow on, the ground
      plane where the model doesn't cover it — with the ink density, and when
@@ -2536,7 +2537,7 @@ function generate(cam, S, shadingBuffer){
        (a CAD face square to the axis, or seen head-on). The 3D direction
        reaches the screen by projecting the point ± a small step along it. */
   const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'stipple');
-  let samplerFor = null, facePlane = null;
+  let samplerFor = null, joinsFor = null, surfaceAt = null;
   if (sampledPasses.length){
     const dirEps = M.radius * 1e-3;
     const groundOn = !!(groundProbe && sharedShadowMap.kept);
@@ -2555,7 +2556,7 @@ function generate(cam, S, shadingBuffer){
     };
     // Face f's depth key as an affine function of the screen point, [A, B, C]
     // with iz = A·px + B·py + C — or null for a face edge-on to the screen.
-    facePlane = f => {
+    const facePlane = f => {
       const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
       const ax=sx[a], ay=sy[a], az=iz[a];
       const ux=sx[b]-ax, uy=sy[b]-ay, uz=iz[b]-az, wx=sx[c]-ax, wy=sy[c]-ay, wz=iz[c]-az;
@@ -2594,6 +2595,46 @@ function generate(cam, S, shadingBuffer){
       const q = projectWorld(w[0]-d[0]*dirEps, w[1]-d[1]*dirEps, w[2]-d[2]*dirEps);
       const ex = p[0]-q[0], ey = p[1]-q[1], l = Math.hypot(ex, ey);
       return l > 1e-9 ? [ex/l, ey/l] : null;
+    };
+    /* joinsFor(creaseStop) → joins(P, Q): whether probe Q (a probe or a
+       surfaceAt record: { ground, f, px, py }) continues P's surface patch —
+       the same surface (model or ground) and shell, no occlusion jump (Q's
+       depth key within 3× their distance times the steeper face's depth
+       gradient of P's face plane carried over to Q, the most a fold between
+       two adjoining faces can open up), and with creaseStop no hard edge
+       between the two faces: their normals at least the Smoothing angle
+       apart (M.hardEdgeDeg — exactly the edges shading treats as hard when
+       the faces are adjacent). Made for points at most ~2 px apart, which
+       almost always lie in one face or two adjacent ones; a longer path is
+       walked in such steps (Flow's tracer, Stipple's marks). */
+    const hardCos = Math.cos((Number.isFinite(M.hardEdgeDeg) ? M.hardEdgeDeg : 30) * Math.PI / 180);
+    joinsFor = creaseStop => (P, Q) => {
+      if (P.ground !== Q.ground) return false;
+      if (P.ground || P.f === Q.f) return true;
+      if (COMP[P.f] !== COMP[Q.f]) return false;
+      if (creaseStop){
+        const i=P.f*3, j=Q.f*3;
+        if (fn[i]*fn[j] + fn[i+1]*fn[j+1] + fn[i+2]*fn[j+2] <= hardCos) return false;
+      }
+      const pp = facePlane(P.f), pq = facePlane(Q.f);
+      if (!pp || !pq) return false;
+      const izP = pp[0]*Q.px + pp[1]*Q.py + pp[2], izQ = pq[0]*Q.px + pq[1]*Q.py + pq[2];
+      const tol = 3 * Math.hypot(Q.px-P.px, Q.py-P.py) * Math.max(Math.hypot(pp[0], pp[1]), Math.hypot(pq[0], pq[1]))
+        + 1e-6 * Math.abs(izQ);
+      return Math.abs(izP - izQ) <= tol;
+    };
+    // Which surface is at a screen point, without tone or direction: the
+    // part of a probe joins reads — null, or { ground, f, px, py }.
+    surfaceAt = (px, py) => {
+      const hit = pickVisibleFace(px, py);
+      if (hit){
+        const f = hit.f;
+        if (!(ok[tri[f*3]] && ok[tri[f*3+1]] && ok[tri[f*3+2]])) return null;
+        return { ground: false, f, px, py };
+      }
+      if (!groundOn) return null;
+      const w = groundProbe(px, py);
+      return (!w || w === NO_GROUND) ? null : { ground: true, f: -1, px, py };
     };
     samplerFor = (pass, wantDir) => {
       const cnR = wantDir ? cornerNormals() : null;
@@ -2684,38 +2725,14 @@ function generate(cam, S, shadingBuffer){
 
   /* 7.6 · flow — evenly spaced streamlines along a direction field over the
      visible surface (docs/shading-types-plan.md §7), traced in screen space
-     by streamlines.js with two callbacks: the pass's probe (7.55), and
-     joins(P, Q), whether two probes lie on one surface patch. Every traced
-     point is on the visible surface by construction, so hidden lines need
-     no removal pass.
-     Joins: the same surface (model or ground) and shell, no occlusion
-       jump — the next point's depth key within 3× the step times the
-       steeper face's depth gradient of the current face's plane carried
-       over to it, the most a fold between two adjoining faces can open
-       up — and, with Stop at creases, no hard edge between the two faces:
-       their normals at least the Smoothing angle apart (M.hardEdgeDeg —
-       exactly the edges shading treats as hard when the faces are
-       adjacent, which a step of at most 2 px almost always crosses into). */
+     by streamlines.js with two callbacks from 7.55: the pass's probe, and
+     joins, whether two probes lie on one surface patch. Every traced point
+     is on the visible surface by construction, so hidden lines need no
+     removal pass. */
   const flowPasses = fillPasses.filter(p => p.type === 'flow');
   if (flowPasses.length){
     const FLOW_D_TEST = 0.5;           // Jobard–Lefer's d_test: a line stops at half its separation from another
     const FLOW_SIMPLIFY_PX = 0.1;      // how far the posted polyline may stray from the traced one
-    const hardCos = Math.cos((Number.isFinite(M.hardEdgeDeg) ? M.hardEdgeDeg : 30) * Math.PI / 180);
-    const joinsFor = creaseStop => (P, Q) => {
-      if (P.ground !== Q.ground) return false;
-      if (P.ground || P.f === Q.f) return true;
-      if (COMP[P.f] !== COMP[Q.f]) return false;
-      if (creaseStop){
-        const i=P.f*3, j=Q.f*3;
-        if (fn[i]*fn[j] + fn[i+1]*fn[j+1] + fn[i+2]*fn[j+2] <= hardCos) return false;
-      }
-      const pp = facePlane(P.f), pq = facePlane(Q.f);
-      if (!pp || !pq) return false;
-      const izP = pp[0]*Q.px + pp[1]*Q.py + pp[2], izQ = pq[0]*Q.px + pq[1]*Q.py + pq[2];
-      const tol = 3 * Math.hypot(Q.px-P.px, Q.py-P.py) * Math.max(Math.hypot(pp[0], pp[1]), Math.hypot(pq[0], pq[1]))
-        + 1e-6 * Math.abs(izQ);
-      return Math.abs(izP - izQ) <= tol;
-    };
     for (const pass of flowPasses){
       const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
       const { polys, capped } = traceStreamlines({
