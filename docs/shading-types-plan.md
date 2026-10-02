@@ -15,105 +15,200 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-02.** All committed on `new-shading-types`; `verify-golden` identical. The user has
-browser-tested everything through Phase 3 and is happy with it.
+**As of 2026-10-02.** All committed on `new-shading-types`, and `verify-golden` is identical. The user
+has browser-tested everything through Phase 3 and the Horizon toggle, and is happy with it. The next
+session starts **Phase 4, Halftone (§9)**: read §0.3 before writing any code.
 
 | | state |
 |---|---|
 | §4 golden coverage | **done** — every layer the app draws, including Curves, Circles and a shading matrix |
-| Phase 0 (§5) | **done** — schema-built settings (slider / select / checkbox, `showIf`) and pass descriptors, the `fills` result slot, render dispatch by `geometry`, the worker's surface probe, Tone on Hatch and Circles, "Fill cap" |
+| Phase 0 (§5) | **done** — schema-built settings and pass descriptors, the `fills` result slot, render dispatch by `geometry`, the worker's surface probe, Tone on Hatch and Circles, "Fill cap" |
 | Phase 1 (§6) | **done** — **Isolines** (planned as "Contours"), incl. CAD axis letters and Invert shadows |
-| Phase 2 (§7) | **done** — Flow (key `flow`), traced in screen space, with Light, Camera and Axis fields; fixtures and goldens |
-| Phase 3 (§8) | **done** — Stipple (key `stipple`), geometry `dots`, marks clipped at the outline; fixtures and goldens |
-| Horizon (§3.3) | **done** — a global toggle: the inverted ground fill of every type that fills the ground stops at the horizon or fills the page |
+| Phase 2 (§7) | **done** — **Flow** (`flow`), screen-space streamlines, Light / Camera / Axis fields |
+| Phase 3 (§8) | **done** — **Stipple** (`stipple`), geometry `dots`, marks clipped at the outline |
+| Horizon (§3.3) | **done** — a global toggle: the inverted ground fill stops at the horizon or fills the page |
 | Phase 4 (§9) | **next** — Halftone |
 | Phases 5–7 (§10–§12) | not started — Scribble, Flow on the surface, more fields |
 
+Each done phase has a note at the head of its section saying what was built, how it differs from its
+spec, and how it was verified, with commit hashes. The spec text is kept below each note.
+
 ### 0.1 Decisions made after the original spec (they override it wherever it disagrees)
 
-- **"Contours" is called Isolines**, type key `isolines`, worker leaf `js/worker/isolines.js`. Read
-  "Contours" in §3, §8–§13 as Isolines.
+Naming and persisted keys are the user's call: **ask before introducing a type key, setting key or
+control id, or renaming one.**
+
+- **Isolines**, not "Contours": type key `isolines`, worker leaf `isolines.js`. Read "Contours" in §3
+  and §8–§13 as Isolines.
 - **Axis letters are CAD, Z up**, in every fill setting that names an axis. The layer stores the CAD
-  letter; the worker converts through `CAD_AXES` in `solver.js` (CAD X = +X, CAD Z = +Y, CAD Y = −Z —
-  the solver works in three.js's Y-up frame, and the sign matters). Flow's `axis` default is therefore
-  `z`, not the spec's `Y`.
-- **Invert shadows on every fill layer** (it reverses the earlier "new types ignore it"); a uniform
-  layer ignores it on the model surface. How each type inverts: §3.3.
-- **No thinning of Isolines** where levels bunch up on paper (§6 note). Don't re-propose it.
-- **Horizon** (user, 2026-10-02): every type that fills the ground (Hatch, Circles, Flow, Stipple)
-  inverts it the same way, and a global toggle under Invert shadows decides whether that fill
-  stops at the horizon or covers the page. Off by default. §3.3 has how each type does it.
-- Naming and persisted keys are the user's call — ask before introducing a type key or renaming one.
+  letter; the worker converts it through `CAD_AXES` (`solver.js`): CAD X = +X, CAD Z = +Y,
+  CAD Y = −Z.
+- **Invert shadows applies on every fill layer.** A uniform layer ignores it on the model surface.
+  How each type inverts is in §3.3.
+- **No thinning of Isolines** where levels bunch up on paper (§6). Don't re-propose it.
+- **Flow's field direction is interpolated as a line field** (doubled angles over the corner
+  normals, `strokeDir`). The plain interpolated normal made hairpins on a ridge (§7 note).
+  **Camera** joined Light and Axis as a field.
+- **Stipple spacing is each dot's own radius** (`poisson.js`), not `max(r_i, r_j)`: the max rule cut
+  holes in dark areas (§8 note).
+- **Marks are clipped at the outline** (Stipple; Halftone's spec asks for the same), at the edges
+  Flow's lines end on, and with **Stop at creases** (default on) at hard creases.
+- **Horizon** (a global toggle under Invert shadows, off by default): the inverted ground fill of
+  every type that fills the ground (Hatch, Circles, Flow, Stipple) stops at the horizon or covers
+  the page. One flag, `skyFill`, in `generate()` §6.95. Halftone must honour it too (§0.3).
+- The user prefers to be **shown a proposal** for anything with a visible trade-off before it is
+  coded, and to do **all browser tests themselves**. End each step with a short browser checklist.
 
-### 0.2 What Phase 2 (Flow) started from
+### 0.2 The toolbox — what is built and where
 
-(Kept as the record of the handoff; everything under "Not built yet" was built — see the §7 note.)
+**Worker, `generate()` in `js/worker/solver.js`** (section numbers are the block comments):
+- **§6.95, the probe:**
+  - `modelProbe(px, py)` → `null` or `{ f, x, y, z, t }`, where `t` is the brightness (the buffer
+    in Smooth shading, `bright[f]` in Flat);
+  - `modelShadowed(hit)`;
+  - `groundProbe(px, py)` → `null` (model in front), `NO_GROUND` (past the horizon) or `[x, y, z]`;
+  - `groundShadowed(w)`;
+  - `groundPageBounds`, the printable page in worker px;
+  - `skyFill`, plus `pickVisibleFace` and `coverPoint`.
+- **`refineSplits`, `HATCH_CAP`** (the Fill cap) and **`invertMesh`** (Invert's gate on the model,
+  the same expression as Hatch's `meshInvertActive`).
+- **§7.55, shared by Flow and Stipple:**
+  - `samplerFor(pass, wantDir)` builds a pass's probe: density `rho` from tone (Gamma, `thr`,
+    `castOnly`, Invert's complement, uniform, the density floor `minS/maxS`, the ground, the area
+    past the horizon) plus, when wanted, the field's screen direction.
+    **Note:** its `rho` is a *spacing* density built from `minS`/`maxS`; Halftone has neither (§0.3).
+  - `joinsFor(creaseStop)` → `joins(P, Q)`, the same-surface-patch test: surface, shell, depth
+    continuity, hard crease. It is made for points at most about 2 px apart.
+  - `surfaceAt(px, py)`, which surface is at a point.
+- **§7.7, Stipple:** `markReach(joins, P, x, y)` walks from a dot to a point in 2 px steps and
+  bisects onto the edge. **It lives inside the Stipple block — hoist it to §7.55 to reuse it.**
+- **Other helpers:**
+  - `cornerNormals()`: corner normals rotated with the Rotate panel, lazily;
+  - `M.hardEdgeDeg`: the Smoothing angle, sent with every load;
+  - `CAD_AXES`, `projectWorld`, `M.faceNbr`.
 
-Built and ready to use (all in `js/worker/solver.js` unless noted):
-- The **pass descriptor** comes from the schema with no new code: a `unit:'mm'` setting is converted
-  to worker px, a `soft` one zeroed while Soft shadows is off, a select passes its string, a checkbox
-  its boolean (§5.3).
-- **The probe** (§3.4, as built): `modelProbe(px, py)` → `null` or `{ f, x, y, z, t }` (t = brightness:
-  buffer in Smooth, `bright[f]` in Flat, `null` in Smooth with no buffer); `modelShadowed(hit)`;
-  `groundProbe(px, py)` → `null` (model covers the ground) / `NO_GROUND` / `[x, y, z]`;
-  `groundShadowed(w)`; `groundPageBounds`. Also `pickVisibleFace`, `coverPoint`, `castSm`.
-- **`refineSplits(u0, u1, pxPerU, testAt)`** and the cap **`HATCH_CAP`** at `generate()` scope; the
-  Isolines block (§7.5 of `generate()`) shows how a sampled type uses them, including `invertMesh` (the
-  invert gate) and `shadowTestOn` (the cast-shadow test along a segment).
-- **The `paths` payload**: `packPaths` (in `isolines.js` then, `geom-utils.js` now) → `fills[id]`; `renderResult` and the
-  harness (`layerPathD`, `fill-matrix.mjs`) already render and count it, texture filters included.
-- **`CAD_AXES`**, `M.faceNbr` (neighbour across each face edge), `M.cn` (corner normals).
+**Worker leaves** (import nothing; everything arrives as arguments):
+- `isolines.js`;
+- `streamlines.js` (the Flow tracer);
+- `poisson.js` (the Stipple sampler);
+- `random.js` (`seededRandom`, one generator per layer);
+- `geom-utils.js`, which has `packPaths` (the `paths` payload), `walkCircleSplit` (exported; walks
+  a ring against a point test) and `makeRingPiece` (**not exported yet**; the arc piece shape).
 
-Not built yet — Phase 2 has to add it:
-- **`dirAt`** and the direction fields (§3.4). `M._rotCache` rotates `pos`/`fn`/`curvePos` but **not
-  `M.cn`** — add the rotated copy there (same cache key) before using `cn` with the Rotate panel on.
-- **The hard-edge angle for "Stop at creases."** The worker only sees it in the `recomputeSmoothAngle`
-  message (`m.hardEdgeDeg`, from the viewport's `smoothAngleDeg`) and doesn't keep it; `buildMesh` uses
-  `DEFAULT_HARD_EDGE_DEG`. Store it on `M` in both places, and test "hard" as `M.eang[e] >= it`, so the
-  strokes bend exactly where the shading does.
-- **Ground for a non-Circles type:** `groundProbe` is only built when `circlesPasses.length`, and
-  `needSharedShadowMap` only covers circles + ground — widen both gates to "any sampled pass that draws
-  on the ground" (output-neutral when no such pass is on).
-- **Seeds:** `js/worker/random.js` (seeded PRNG), the `seed` / `seedRandom` settings, and the
-  write-back in `gatherSettings` (§3.5) — which must also refresh the row's slider
-  (`syncFillRowValues`). `seedRandom` is the **first checkbox-kind fill setting**: the kind is built
-  (§5.2) but has never been on screen, so it goes on the browser checklist.
-- **Invert** as the density complement (§3.3) — gate it with the same expression as `invertMesh`.
-- **Shared helpers:** if Flow needs `packPaths`, move it out of `isolines.js` (a leaf can't import a
-  leaf) — e.g. into `geom-utils.js` — and re-export or update the import.
-- A **fixture layer** for Flow (fixed seed) in `fixture-defs.mjs`, captured in its own commit once the
-  user accepts the look (§13), plus the brute-force separation check §13 lists.
+**Main thread:**
+- **The settings schema** (`LAYER_TYPES`, `layers.js`):
+  - kinds: slider, `select` (a segmented toggle up to 3 options), `checkbox`;
+  - `showIf` takes one condition or a list that must all hold;
+  - `unit:'mm'` is converted to worker px, `soft` zeroed without Soft shadows, `paperHalf` makes a
+    page-centre pair (the centre gizmo and paper rescale follow it, `layerCentreKeys`);
+  - `rerollIf` names the checkbox that re-rolls a slider each generate (`rerollSeeds`, called from
+    `doGenerate`).
+- **Rendering by `geometry`:**
+  - `renderResult` has `paths`, `arcs` (Circles' `circlePatternSegs[id]` **or a `fills[id].pieces`
+    payload** — the branch exists, unused so far), `dots` and `lines` (Hatch);
+  - `fill-emit.js` (shared with the harness) has `pathsFromPayload`, `appendArcLayerD`,
+    `appendDotsD` and `marksInDots`.
+- **Globals:** `horizon` (control id, persisted) beside `invertShadows`; `syncShadowUI` dims it
+  unless Invert and Ground shadow are on.
 
-### 0.3 How the work has been verified (techniques worth reusing)
+**Harness** (`tools/harness`):
+- `layerPathD` (`svg.mjs`) renders any layer as the app does. It knows `circlePatternSegs`, `fills`
+  paths and `fills` dots — **not yet `fills` arcs pieces**.
+- `fill-matrix.mjs`: 7 shadow configurations × 5 views, the element count per type.
+- `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f10` (Isolines, Flow and
+  Stipple). Next free fixture id: `f11`.
 
-- `node tools/harness/verify-golden.mjs` after every step (≈1 min). New coverage: `--capture-missing`
-  (never overwrites). After an intended output change: re-capture explicitly (commands in
-  `tools/harness/README.md`), then **compare the old and new golden JSON entry by entry** and confirm
-  that only the expected (config, layer) entries moved before committing the goldens on their own.
-- **A/B against the previous worker:** `git show HEAD:js/worker/<file>` into a scratch folder and open
-  the scene with `openScene(pen, { workerDir })` — the harness runs both workers in one process.
-  The same trick with a patched copy instruments the worker without touching the real file (how the
-  Isolines chain-split cause was found).
+### 0.3 Phase 4 (Halftone) — settle these first, then build
+
+Spec: §9. Before coding:
+1. **Ask the user:**
+   - **Type key and name.** The plan assumes `halftone` / "Halftone".
+   - **How tone becomes coverage.** §9.2 says "coverage `c = ρ` (with γ)", but ρ in this branch is
+     a spacing density built from Min/Max spacing, which Halftone doesn't have; its knobs are Grid
+     spacing and Max dot. Propose an explicit map, e.g. `c = ((thr − t) / thr)^γ` for `t < thr`,
+     else 0. That way `t` = 0 (or a cast shadow) is a full-size dot and the dot shrinks to nothing
+     at "Below". Show a picture.
+   - **Under Invert:** `c' = 1 − c` (decided, §3.3).
+   - **Uniform:** every dot at Max dot.
+   - **The ground:** `c = 1` in shadow, and per `skyFill` past the horizon.
+2. **Pen width in the pass descriptor** (§9.2 step 3): `fillPasses` (`panel-controls.js`) doesn't
+   carry it. Add a schema-level flag on the type, so the code keys off the schema rather than the
+   type name, that makes `fillPasses` add the pen's width in worker px
+   (`penById(L.pen).width`, mm → `mmToPx`).
+3. **Staleness on pen changes** (§9.2 step 5). Today a pen change only restyles. A Halftone
+   layer's pen choice (the layer row's pen select, `layer-rows.js`), or a width edit of the pen it
+   uses (`pen-library.js`, the width field's `input` handler, about line 84), must call
+   `markStale()`. A Layout block override never re-solves, by design.
+4. **Payload `arcs` via `fills[id] = { pieces }`.**
+   - The pieces must have `makeRingPiece`'s shape (`poly`, `ringIdx`, `closed`, `cx`, `cy`,
+     `radius`, `u0`, `u1`): the arc texture filters read `ringIdx` (spacing jitter) and `poly`
+     (wobble). So export `makeRingPiece`.
+   - In the harness, `layerPathD` must render `fills[id].pieces` through `appendArcLayerD`, and
+     `fill-matrix.mjs`'s element count must count them.
+5. **Clipping at the outline:** the same as Stipple's rings — `walkCircleSplit` over each ring with
+   `markReach(joins, centreProbe, …) >= 1`. Hoist `markReach` first (output-neutral; Stipple's
+   goldens prove it). Consider a Stop at creases checkbox, as Flow and Stipple have.
+6. **The grid:**
+   - over `groundPageBounds`, rotated by Angle, anchored at the layer's centre (a `paperHalf`
+     pair, converted like Circles' `centerX`/`centerY`);
+   - tone sampled once per centre;
+   - ground and `skyFill` exactly as the probe does;
+   - deterministic, so no seed;
+   - capped on the ring count (`counts.fillCapped[id]`).
+7. **Verify** (§13): dot area against tone at sampled centres; rings `w` apart, none below `w/2`
+   except the `w/4` centre mark; no ring across the outline (the instrumented-worker spill check,
+   §0.4). Fixture layers and goldens come in their own commit once the user accepts the look.
+
+### 0.4 How the work has been verified (techniques worth reusing)
+
+- **`node tools/harness/verify-golden.mjs`** after every step. It takes about 5.5 min now, so run it
+  in the background. The fill matrix is about 4 min per scene; the inverted Flow and Stipple
+  page fills are the slow solves.
+- **Adding coverage:** `--capture-missing` writes goldens that don't exist yet and never overwrites
+  one.
+- **After an intended output change:**
+  1. Copy the old goldens aside.
+  2. Re-capture (commands in `tools/harness/README.md`).
+  3. **Compare old and new JSON entry by entry** and confirm only the expected (view, layer)
+     entries moved.
+  4. Commit the goldens on their own.
+- **A/B against the previous worker:** `git show HEAD:js/worker/<file>` into a scratch folder, then
+  `openScene(pen, { workerDir })`. A **patched copy** instruments the worker without touching the
+  real file. That is how the Stipple outline-spill check was done: sample every posted mark every
+  0.25 px, and compare the shell found there (`surfaceAt` / `COMP`) with its dot's.
+- **Unit-test a leaf directly:** import `poisson.js` or `streamlines.js` in node with a synthetic
+  `probe`, e.g. a hard tone step, to measure spacing and edge density with exact control.
 - **Smooth shading headlessly:** post `generate` yourself with a synthetic `shadingBuffer` (RGBA
-  Float32Array, R = brightness, G = 1 where geometry) — see the Phase 0/1 notes; `flipBufferRowsY`
-  mutates it, so build a fresh one per call.
-- **Look at the output:** `tools/harness/raster.mjs` (`Raster`, `bboxOf`) + `layerPathD`/`pathDToSegs`
-  write a PNG the model can view; `double-ink.mjs`'s exported `findDoubleInk` works on any segment list.
-- **Mutation test** a new golden: perturb the worker slightly, confirm exactly the expected layers move,
-  restore with `git checkout`.
-- Scratch scripts live in the session's scratchpad, not the repo (they don't survive the session —
-  re-write them from these notes).
+  Float32Array, R = brightness, G = 1 where there is geometry). `flipBufferRowsY` mutates it, so
+  build a fresh one per call.
+- **Look at the output:** `raster.mjs` (`Raster`) with `layerPathD` / `pathDToSegs` writes a PNG the
+  model can view.
+  - To change the view, set `app.orbit.theta`, `.phi` and `.radius`, then call `app.orbit.apply()`
+    after `app._activate()`.
+  - Crop and scale for close-ups; at 1:1, dense fills look grainy when they aren't.
+- **Mutation test a new golden:** perturb the worker slightly, confirm exactly the expected layers
+  move, then restore it with `git checkout`.
+- Scratch scripts live in the session's scratchpad and don't survive the session; rewrite them
+  from these notes.
 
-### 0.4 Practical gotchas on this machine
+### 0.5 Practical gotchas on this machine
 
-- The `js/*.js` and harness files are **CRLF in the working copy** (`core.autocrlf=true`). The Edit tool
-  keeps that; a node script that splits on `\n` must match lines with the `\r` stripped. Git Bash `grep`
-  hides `\r`, so count CRs with node.
-- `/tmp` from Git Bash is not where node on Windows looks — use the session scratchpad for temp files.
-- `pen_files/` (local, untracked): `arches.pen` (in the goldens), `knot.pen` (26k triangles — use it for
+- **Line endings vary.** Most `js/*.js` and harness files are **CRLF in the working copy**
+  (`core.autocrlf=true`); the newer files (`isolines.js`, `streamlines.js`, `poisson.js`,
+  `random.js`, this plan) are LF. The Edit tool keeps either. A node splice script must split on
+  the file's own line ending; count CRs with node, because Git Bash `grep` hides `\r`.
+- **Harmless warnings.** Git warns "LF will be replaced by CRLF" on the LF files. The editor
+  sometimes reports a file "changed on disk" after a path-case switch (`c:` vs `C:`): check with
+  `git diff`; so far it was always only the session's own edit.
+- **Bash heredocs** passed through the tool can mangle backslashes in JS regexes. Write scripts with
+  the Write tool when they contain `\`.
+- **Spreading into `push(...arr)`** overflows the call stack on big arrays (Stipple's segments): use
+  a loop.
+- **Temp files:** `/tmp` from Git Bash is not where node on Windows looks. Use the session
+  scratchpad.
+- **`pen_files/`** (local, untracked): `arches.pen` (in the goldens), `knot.pen` (26k triangles —
   high-poly timings), `pipe_missing_lines.pen`.
-- The harness can't reach any UI or the WebGL buffer — the user does all browser testing; end each
-  phase with a short checklist for them. Commit per step, message ending with the Co-Authored-By line.
+- **Commits:** one per step, each message ending with the Co-Authored-By line.
 
 ---
 
@@ -1064,6 +1159,11 @@ Variable-radius Poisson disk sampling (Bridson's algorithm) in screen px:
 
 ## 9. Phase 4 — Halftone
 
+**Next.** Start from §0.3: what to settle with the user first (the type key, how tone becomes dot
+coverage now that Halftone has no Min/Max spacing) and what to add before the grid itself (the pen
+width in the descriptor, staleness on pen edits, the `arcs` payload in the harness, hoisting
+`markReach`). The spec below predates the CAD-axis, Invert, Horizon and clipping work.
+
 ### 9.1 Settings (`halftone`, geometry `arcs`)
 
 | key | label | range | default | notes |
@@ -1230,15 +1330,25 @@ Browser checklist for the user after each phase:
 
 ## 14. Open questions
 
-Open as of 2026-10-01 (question 1, Flow's type key, was settled as `flow` / "Flow"):
-2. **The user-facing `README.md` is out of date** in places that predate this branch (the Shading
-   section's old global thresholds, the fixed Hatch/Crosshatch/Deep shadow layer table, "textures apply
-   to fills only") and doesn't mention Tone or Isolines. Offered to the user on 2026-09-30, no answer
-   yet: bring it up to date when they ask, or at the end of a phase.
+Open as of 2026-10-02 (question 1, Flow's type key, was settled as `flow` / "Flow"; Stipple's as
+`stipple`):
+2. **The user-facing `README.md` is out of date** in places that predate this branch:
+   - the Shading section's old global thresholds;
+   - the fixed Hatch/Crosshatch/Deep shadow layer table;
+   - "textures apply to fills only".
+
+   It doesn't mention Tone, Isolines, Flow, Stipple or the Horizon toggle. Offered to the user on
+   2026-09-30, with no answer yet: bring it up to date when they ask, or at the end of a phase.
 3. **Optional tooling:** teach `double-ink.mjs` to read any layer through `layerPathD` (today it reads
    edge `m.groups` only), so `--layer f5` works for fill layers.
 4. **Optional, user-visible:** seed the main-thread texture filters (they use `Math.random`), which
    would let texture stacks into the goldens (§4.5).
+5. **Stipple output size (flagged to the user, no action asked).** A circle mark is four Béziers,
+   about 190 bytes of `d`: a whole inverted A3 page at 0.6 mm is a 28 MB path. Two-Bézier marks
+   would roughly halve it, with radial error under 2%.
+6. **`verify-golden` takes about 5.5 min** since the Stipple and Horizon coverage (§0.4). If it
+   becomes a drag, the cheapest cut is coarser spacing on the inverted Flow/Stipple fixture layers,
+   which would need a deliberate golden re-capture.
 
 Resolved 2026-09-30: `arches.pen` is back in `pen_files/`; the Halftone grid is anchored at
 a centre point with the Circles-style gizmo (§9.1); the seed is a slider, 1–9999; and the user agreed
