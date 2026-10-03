@@ -217,6 +217,25 @@ export const LAYER_TYPES = {
     { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
     { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
   ]},
+  // A rotated grid of dots whose size follows tone (docs/shading-types-plan.md
+  // §9; the worker's halftone.js). A dot's area is its share of the largest
+  // one, Max dot × Grid spacing in radius: 1 − (brightness / Below)^Gamma.
+  // The pen fills it with concentric rings one pen width apart, so the solve
+  // reads the pen's width (penWidth): a pen change re-solves, while a Layout
+  // block keeps the rings it was drawn with. The grid is anchored at the
+  // centre (the gizmo, like Circles') and turned by Angle; a dot is clipped
+  // at the outline, and with Stop at creases at a hard crease.
+  halftone: { kind:'fill', name:'Halftone', geometry:'arcs', host:'fillRows', pen:'p5', penWidth:true, settings:[
+    TONE_SETTING,
+    { key:'pitch',      label:'Grid spacing', min:0.5,  max:10,  step:0.1,  def:2,    unit:'mm', decimals:1 },
+    { key:'angleDeg',   label:'Angle',        min:0,    max:90,  step:1,    def:45,   unit:'°',  decimals:0 },
+    { key:'maxDot',     label:'Max dot',      min:0.3,  max:0.75, step:0.01, def:0.5, unit:'',   decimals:2 },
+    { key:'threshold',  label:'Below',        min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
+    { key:'gamma',      label:'Gamma',        min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
+    { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
+    { key:'centerX',    label:'Center X',     paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
+    { key:'centerY',    label:'Center Y',     paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
+  ]},
 };
 export const FILL_TYPES = Object.keys(LAYER_TYPES).filter(t => LAYER_TYPES[t].kind === 'fill');
 

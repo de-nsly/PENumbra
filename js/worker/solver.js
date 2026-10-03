@@ -7,11 +7,12 @@
    ================================================================ */
 import { parseSTL, parseOBJ, demoSoup } from './parsers.js';
 import { M, buildMesh, computeCornerNormals } from './mesh.js';
-import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternSegsFromTest, mergeRingPieces, flipBufferRowsY, sampleShading, packPaths, walkCircleSplit } from './geom-utils.js';
+import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternSegsFromTest, mergeRingPieces, flipBufferRowsY, sampleShading, packPaths, walkCircleSplit, makeRingPiece } from './geom-utils.js';
 import { MIN_SEG, pairJunctionArms, dedupCollinear, subtractCovered, dedupCrossRunCoincident } from './dedup.js';
 import { isolineChains, assembleChain } from './isolines.js';
 import { traceStreamlines } from './streamlines.js';
 import { poissonDots } from './poisson.js';
+import { halftoneDots } from './halftone.js';
 import { seededRandom } from './random.js';
 /* Occlusion depth bias. The bias has exactly two legitimate jobs: absorb
    floating-point noise, and keep a surface from occluding edges that lie ON
@@ -202,7 +203,9 @@ function generate(cam, S, shadingBuffer){
   // {id, type, tone, field, axis, angleDeg, minS, maxS, thr, gamma,
   // minLength, creaseStop, seed, seedRandom}, stipple {id, type, tone, minS,
   // maxS, thr, gamma, shape, radius, length, strokeDir, field, axis,
-  // angleDeg, creaseStop, seed, seedRandom}. A missing tone (a settings blob from before
+  // angleDeg, creaseStop, seed, seedRandom}, halftone {id, type, tone, pitch,
+  // angleDeg, maxDot, thr, gamma, creaseStop, centerX, centerY, penW (the
+  // pen's width, worker px)}. A missing tone (a settings blob from before
   // it) reads as 'lighting'.
   // Every setting is the layer's own; groups, hatchCarrier,
   // circlePatternSegs and fills in the result are keyed by these ids.
@@ -210,10 +213,10 @@ function generate(cam, S, shadingBuffer){
   const hatchPasses = fillPasses.filter(p => p.type === 'hatch');
   const circlesPasses = fillPasses.filter(p => p.type === 'circles');
   // The passes that fill the ground shadow by sampling the ground plane
-  // point by point (groundProbe): Circles' ground ring set, Flow and
-  // Stipple. Hatch clips its carriers against the exact ground shadow
+  // point by point (groundProbe): Circles' ground ring set, Flow, Stipple
+  // and Halftone. Hatch clips its carriers against the exact ground shadow
   // instead (GS, 1.5).
-  const groundSampling = fillPasses.some(p => p.type === 'circles' || p.type === 'flow' || p.type === 'stipple');
+  const groundSampling = fillPasses.some(p => p.type === 'circles' || p.type === 'flow' || p.type === 'stipple' || p.type === 'halftone');
   // depth key, affine in screen space, bigger = closer:
   //   perspective → 1/dist   ·   orthographic → view-space z (negative dist)
   const { nv, nt, tri } = M;
@@ -2516,10 +2519,10 @@ function generate(cam, S, shadingBuffer){
     }
   }
 
-  /* 7.55 · the point-sampled fill types' probe (Flow 7.6, Stipple 7.7), and
-     the surface-patch test both stop at (joinsFor, surfaceAt, and a mark's
-     walk out to it, markReach — below).
-     samplerFor(pass, wantDir) builds probe(px, py) for one pass: what is
+  /* 7.55 · the point-sampled fill types' probe (Flow 7.6, Stipple 7.7,
+     Halftone 7.8), and the surface-patch test both stop at (joinsFor,
+     surfaceAt, and a mark's walk out to it, markReach — below).
+     samplerFor(pass, wantDir, ink) builds probe(px, py) for one pass: what is
      there — the visible model face or, with Ground shadow on, the ground
      plane where the model doesn't cover it — with the ink density, and when
      wantDir, the field's screen direction at that point:
@@ -2534,6 +2537,12 @@ function generate(cam, S, shadingBuffer){
        only the complement asks for — is no ink. The ground is rho = 1 where
        it is in shadow (outside it under Invert shadows) whatever the tone,
        as Hatch and Circles fill it.
+     Coverage (ink 'coverage', Halftone — plan §9, decided 2026-10-03): rho
+       is instead a dot's share of its largest area, c = 1 − (t/Below)^Gamma
+       below "Below" and 0 above it, so the dot shrinks smoothly to nothing
+       there and Gamma > 1 darkens the mid-tones as it does for spacing.
+       Invert takes 1 − c, with no floor; uniform and the ground are as
+       above.
      Direction (plan §3.4): for the field vector g (the light, the Axis, or
        toward the Camera) the stroke runs along g's isophotes on the
        surface — the direction n × g — turned toward g's gradient by Angle.
@@ -2544,7 +2553,7 @@ function generate(cam, S, shadingBuffer){
        is undefined; the Axis and Camera fields fall back to the light there
        (a CAD face square to the axis, or seen head-on). The 3D direction
        reaches the screen by projecting the point ± a small step along it. */
-  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'stipple');
+  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'stipple' || p.type === 'halftone');
   let samplerFor = null, joinsFor = null, surfaceAt = null;
   if (sampledPasses.length){
     const dirEps = M.radius * 1e-3;
@@ -2646,7 +2655,7 @@ function generate(cam, S, shadingBuffer){
       // ground fill reaches there (skyFill), else nothing.
       return (!w || (w === NO_GROUND && !skyFill)) ? null : { ground: true, f: -1, px, py };
     };
-    samplerFor = (pass, wantDir) => {
+    samplerFor = (pass, wantDir, ink = 'spacing') => {
       const cnR = wantDir ? cornerNormals() : null;
       const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
       const thr = castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off
@@ -2661,11 +2670,16 @@ function generate(cam, S, shadingBuffer){
         axis = [0, 0, 0]; axis[ax.index] = ax.sign;
       }
       const rhoMin = minS / maxS;
-      const meshRho = t => {
-        let rho = t < thr ? minS / (minS + (maxS-minS) * Math.pow(t, gamma)) : 0;
-        if (invertMesh) rho = 1 - rho;
-        return rho < rhoMin ? 0 : rho;
-      };
+      const meshRho = ink === 'coverage'
+        ? t => {
+          const c = t < thr ? 1 - Math.pow(t / thr, gamma) : 0;
+          return invertMesh ? 1 - c : c;
+        }
+        : t => {
+          let rho = t < thr ? minS / (minS + (maxS-minS) * Math.pow(t, gamma)) : 0;
+          if (invertMesh) rho = 1 - rho;
+          return rho < rhoMin ? 0 : rho;
+        };
       /* The stroke direction of field vector g at a point with normal n,
          interpolated from three corner normals with weights w. Each corner's
          isophote direction is m × g — its length the sine between the two,
@@ -2885,6 +2899,51 @@ function generate(cam, S, shadingBuffer){
       });
       fills[pass.id] = { strokes };
     }
+  }
+
+  /* 7.8 · halftone — a rotated grid of dots whose size follows tone
+     (docs/shading-types-plan.md §9), each filled with concentric rings one
+     pen width apart (halftone.js). The grid is anchored at the layer's
+     centre and covers the page; tone is read once per dot through the
+     pass's probe (7.55) in its coverage mode, so the ground, Invert and the
+     Horizon act as they do for Flow and Stipple. A dot is clipped at its
+     centre's surface patch like a Stipple ring (markReach): only the outer
+     ring is walked first, and when it stays whole every ring inside does
+     too — each lies on the same rays from the centre, which all stay on
+     the patch — so only a dot an edge cuts walks its other rings. A ring
+     under half a pixel isn't walked: the pen is wider than any spill.
+     Posted as an `arcs` payload, { pieces } shaped like Circles' arcs
+     (makeRingPiece), each ring with its own ringIdx so the arc texture
+     filters' per-ring spacing jitter moves every ring on its own. */
+  const halftonePasses = fillPasses.filter(p => p.type === 'halftone');
+  for (const pass of halftonePasses){
+    const { x0, y0, x1, y1 } = groundPageBounds;
+    const { dots, capped } = halftoneDots({ x0, y0, x1, y1,
+      cx: Number.isFinite(pass.centerX) ? pass.centerX : (x0 + x1) / 2,
+      cy: Number.isFinite(pass.centerY) ? pass.centerY : (y0 + y1) / 2,
+      pitch: Math.max(0.5, pass.pitch || 0),
+      angle: (Number.isFinite(pass.angleDeg) ? pass.angleDeg : 45) * Math.PI / 180,
+      maxDot: Number.isFinite(pass.maxDot) ? Math.min(0.75, Math.max(0.3, pass.maxDot)) : 0.5,
+      penW: Math.max(0.05, pass.penW || 0), cap: HATCH_CAP,
+      probe: samplerFor(pass, false, 'coverage') });
+    if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+    if (!dots.length) continue;
+    const joins = joinsFor(pass.creaseStop !== false);
+    const pieces = [];
+    let ringIdx = 0;
+    for (const dot of dots){
+      const onPatch = (x, y) => markReach(joins, dot.P, x, y) >= 1;
+      const walk = r => r < 0.5 ? null : walkCircleSplit(dot.x, dot.y, r, onPatch, MARK_RING_SEED_PX, 0.05);
+      const outer = walk(dot.rings[0]);
+      const whole = !outer || (outer.length === 1 && outer[0][0]);
+      dot.rings.forEach((r, k) => {
+        const idx = ringIdx++;
+        const split = whole ? null : k === 0 ? outer : walk(r);
+        if (!split){ pieces.push(makeRingPiece(dot.x, dot.y, r, idx, 0, 1, true)); return; }
+        for (const [on, u0, u1] of split) if (on) pieces.push(makeRingPiece(dot.x, dot.y, r, idx, u0, u1, split.length === 1));
+      });
+    }
+    fills[pass.id] = { pieces };
   }
 
   /* 8 · hatching */
