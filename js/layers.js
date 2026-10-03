@@ -236,6 +236,26 @@ export const LAYER_TYPES = {
     { key:'centerX',    label:'Center X',     paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
     { key:'centerY',    label:'Center Y',     paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
   ]},
+  // Strokes that wander through Stipple's points (docs/shading-types-plan.md
+  // §10; the worker's scribble.js): the points follow tone exactly as a
+  // Stipple layer's, and each stroke runs on to the next point within Max
+  // jump × the local spacing, weighing distance against how sharply it would
+  // turn (Turn: 0 zig-zags, higher gives smoother loops). Smooth draws a
+  // spline through the points. A stroke ends at the outline, and with Stop
+  // at creases at a hard crease; a point nothing can join is dropped.
+  scribble: { kind:'fill', name:'Scribble', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.6,  unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:0.5,  max:10,  step:0.1,  def:3,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    { key:'threshold',  label:'Below',       min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
+    { key:'gamma',      label:'Gamma',       min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
+    { key:'maxJump',    label:'Max jump',    min:1,    max:10,  step:0.1,  def:2.5,  unit:'×',  decimals:1 },
+    { key:'turn',       label:'Turn',        min:0,    max:4,   step:0.1,  def:1,    unit:'',   decimals:1 },
+    { key:'smooth',     label:'Smooth', kind:'checkbox', def:true },
+    { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
+    { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
+    { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+  ]},
 };
 export const FILL_TYPES = Object.keys(LAYER_TYPES).filter(t => LAYER_TYPES[t].kind === 'fill');
 

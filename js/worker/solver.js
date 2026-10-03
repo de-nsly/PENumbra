@@ -13,6 +13,7 @@ import { isolineChains, assembleChain } from './isolines.js';
 import { traceStreamlines } from './streamlines.js';
 import { poissonDots } from './poisson.js';
 import { halftoneDots } from './halftone.js';
+import { scribbleTour, strokePolyline } from './scribble.js';
 import { seededRandom } from './random.js';
 /* Occlusion depth bias. The bias has exactly two legitimate jobs: absorb
    floating-point noise, and keep a surface from occluding edges that lie ON
@@ -205,8 +206,9 @@ function generate(cam, S, shadingBuffer){
   // maxS, thr, gamma, shape, radius, length, strokeDir, field, axis,
   // angleDeg, creaseStop, seed, seedRandom}, halftone {id, type, tone, pitch,
   // angleDeg, maxDot, thr, gamma, creaseStop, centerX, centerY, penW (the
-  // pen's width, worker px)}. A missing tone (a settings blob from before
-  // it) reads as 'lighting'.
+  // pen's width, worker px)}, scribble {id, type, tone, minS, maxS, thr,
+  // gamma, maxJump, turn, smooth, creaseStop, seed, seedRandom}. A missing
+  // tone (a settings blob from before it) reads as 'lighting'.
   // Every setting is the layer's own; groups, hatchCarrier,
   // circlePatternSegs and fills in the result are keyed by these ids.
   const fillPasses = Array.isArray(S.passes) ? S.passes : legacyFillPasses(S);
@@ -216,7 +218,7 @@ function generate(cam, S, shadingBuffer){
   // point by point (groundProbe): Circles' ground ring set, Flow, Stipple
   // and Halftone. Hatch clips its carriers against the exact ground shadow
   // instead (GS, 1.5).
-  const groundSampling = fillPasses.some(p => p.type === 'circles' || p.type === 'flow' || p.type === 'stipple' || p.type === 'halftone');
+  const groundSampling = fillPasses.some(p => p.type === 'circles' || p.type === 'flow' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
   // depth key, affine in screen space, bigger = closer:
   //   perspective → 1/dist   ·   orthographic → view-space z (negative dist)
   const { nv, nt, tri } = M;
@@ -2520,7 +2522,7 @@ function generate(cam, S, shadingBuffer){
   }
 
   /* 7.55 · the point-sampled fill types' probe (Flow 7.6, Stipple 7.7,
-     Halftone 7.8), and the surface-patch test both stop at (joinsFor,
+     Halftone 7.8, Scribble 7.9), and the surface-patch test both stop at (joinsFor,
      surfaceAt, and a mark's walk out to it, markReach — below).
      samplerFor(pass, wantDir, ink) builds probe(px, py) for one pass: what is
      there — the visible model face or, with Ground shadow on, the ground
@@ -2553,7 +2555,7 @@ function generate(cam, S, shadingBuffer){
        is undefined; the Axis and Camera fields fall back to the light there
        (a CAD face square to the axis, or seen head-on). The 3D direction
        reaches the screen by projecting the point ± a small step along it. */
-  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'stipple' || p.type === 'halftone');
+  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
   let samplerFor = null, joinsFor = null, surfaceAt = null;
   if (sampledPasses.length){
     const dirEps = M.radius * 1e-3;
@@ -2944,6 +2946,52 @@ function generate(cam, S, shadingBuffer){
       });
     }
     fills[pass.id] = { pieces };
+  }
+
+  /* 7.9 · scribble — strokes that wander through
+     Stipple's points (docs/shading-types-plan.md §10). The points are placed
+     exactly as Stipple places them (poissonDots with the pass's probe, 7.55),
+     so Tone, Gamma, Below, Invert, the ground and the Horizon act as there;
+     scribble.js joins them into strokes. Two dots may be joined only when
+     the straight line between them stays on the first one's surface patch
+     (markReach — the edges Flow's lines and Stipple's marks stop at), and a
+     smoothed span only when its curve does too, walked in steps short enough
+     for joins; a rejected span is drawn straight. Posted as `paths`. */
+  const scribblePasses = fillPasses.filter(p => p.type === 'scribble');
+  const SCRIBBLE_TOL_PX = 0.1;   // how far the posted polyline may stray from the spline, as Flow's
+  for (const pass of scribblePasses){
+    const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
+    const joins = joinsFor(pass.creaseStop !== false);
+    const { dots, capped } = poissonDots({
+      x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
+      minSep: minS, maxSep: maxS, cap: HATCH_CAP,
+      rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1), probe: samplerFor(pass, false) });
+    if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+    if (dots.length < 2) continue;
+    const spacing = new Float64Array(dots.length);
+    dots.forEach((d, i) => { spacing[i] = minS / d.P.rho; });
+    const { strokes } = scribbleTour({ dots, spacing, maxSpacing: maxS,
+      maxJump: Number.isFinite(pass.maxJump) ? Math.min(10, Math.max(1, pass.maxJump)) : 2.5,
+      turn: Number.isFinite(pass.turn) ? Math.min(4, Math.max(0, pass.turn)) : 1,
+      link: (i, j) => markReach(joins, dots[i].P, dots[j].x, dots[j].y) >= 1 });
+    // Whether a curve from dot probe P through pts stays on P's patch.
+    const curveOnPatch = (P, pts) => {
+      let prev = P, x = P.px, y = P.py;
+      for (const [qx, qy] of pts){
+        const n = Math.max(1, Math.ceil(Math.hypot(qx - x, qy - y) / MARK_STEP_PX));
+        for (let k = 1; k <= n; k++){
+          const Q = surfaceAt(x + (qx - x) * k / n, y + (qy - y) * k / n);
+          if (!Q || !joins(prev, Q)) return false;
+          prev = Q;
+        }
+        x = qx; y = qy;
+      }
+      return true;
+    };
+    const smooth = pass.smooth !== false;
+    const polys = strokes.map(s => ({ closed: false,
+      pts: strokePolyline(dots, s, smooth, SCRIBBLE_TOL_PX, (k, samples) => curveOnPatch(dots[s[k]].P, samples)) }));
+    if (polys.length) fills[pass.id] = packPaths(polys);
   }
 
   /* 8 · hatching */
