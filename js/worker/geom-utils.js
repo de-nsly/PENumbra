@@ -313,7 +313,7 @@ export function walkCircleSplit(cx, cy, radius, testFn, seedPx, cutPx){
 // render-result.js emit true Beziers, plus the sampled `poly` the wobble path
 // falls back to. Shared by the walk below and by mergeRingPieces, so a
 // merged arc is built exactly like a walked one.
-function makeRingPiece(cx, cy, radius, ringIdx, u0, u1, closed){
+export function makeRingPiece(cx, cy, radius, ringIdx, u0, u1, closed){
   const nSub = Math.max(2, Math.ceil((u1-u0)*2*Math.PI*radius / 2));
   const poly = [];
   for (let k=0; k<=nSub; k++){

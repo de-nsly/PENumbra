@@ -2517,7 +2517,8 @@ function generate(cam, S, shadingBuffer){
   }
 
   /* 7.55 · the point-sampled fill types' probe (Flow 7.6, Stipple 7.7), and
-     the surface-patch test both stop at (joinsFor, surfaceAt — below).
+     the surface-patch test both stop at (joinsFor, surfaceAt, and a mark's
+     walk out to it, markReach — below).
      samplerFor(pass, wantDir) builds probe(px, py) for one pass: what is
      there — the visible model face or, with Ground shadow on, the ground
      plane where the model doesn't cover it — with the ink density, and when
@@ -2766,6 +2767,34 @@ function generate(cam, S, shadingBuffer){
       };
     };
   }
+  /* A mark's reach (Stipple's marks, 7.7): whether a point of a mark is on
+     its dot's patch, found by the straight walk to it from the dot, in steps
+     short enough for joins; the step that leaves is bisected onto the edge. */
+  const MARK_STEP_PX = 2, MARK_CUT_STEPS = 10;   // the walk's step (joins' reach), the edge to step / 2^10
+  // The ring walk's seed pitch: an edge grazing a ring for less than this
+  // can go unseen, leaving the ring at most pitch² / (8·radius) past it —
+  // at 1 px, 0.25 px for the smallest walked ring (0.5 px) and about 0.05
+  // px for a 1 mm one; measured on the demo with 1 mm rings: 1 ring of 6547
+  // grazed 0.01 px past (3 rings at a 2 px pitch), for 30% more time.
+  const MARK_RING_SEED_PX = 1;
+  // How far (0..1) along the straight path from dot probe P to (x1, y1) the
+  // patch reaches: 1 when all the way.
+  const markReach = (joins, P, x1, y1) => {
+    const dx = x1 - P.px, dy = y1 - P.py;
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / MARK_STEP_PX));
+    let prev = P, tPrev = 0;
+    for (let k = 1; k <= n; k++){
+      const t = k / n, Q = surfaceAt(P.px + dx*t, P.py + dy*t);
+      if (Q && joins(prev, Q)){ prev = Q; tPrev = t; continue; }
+      let lo = tPrev, hi = t, loQ = prev;
+      for (let b = 0; b < MARK_CUT_STEPS; b++){
+        const m = (lo + hi) / 2, Qm = surfaceAt(P.px + dx*m, P.py + dy*m);
+        if (Qm && joins(loQ, Qm)){ lo = m; loQ = Qm; } else hi = m;
+      }
+      return lo;
+    }
+    return 1;
+  };
 
   /* 7.6 · flow — evenly spaced streamlines along a direction field over the
      visible surface (docs/shading-types-plan.md §7), traced in screen space
@@ -2811,31 +2840,6 @@ function generate(cam, S, shadingBuffer){
      Posted as a `dots` payload: { circles: x,y,r (whole rings), arcs:
      x,y,r,u0,u1 (clipped rings, u in turns) } or { strokes: x0,y0,x1,y1 }. */
   const stipplePasses = fillPasses.filter(p => p.type === 'stipple');
-  const MARK_STEP_PX = 2, MARK_CUT_STEPS = 10;   // the walk's step (joins' reach), the edge to step / 2^10
-  // The ring walk's seed pitch: an edge grazing a ring for less than this
-  // can go unseen, leaving the ring at most pitch² / (8·radius) past it —
-  // at 1 px, 0.25 px for the smallest walked ring (0.5 px) and about 0.05
-  // px for a 1 mm one; measured on the demo with 1 mm rings: 1 ring of 6547
-  // grazed 0.01 px past (3 rings at a 2 px pitch), for 30% more time.
-  const MARK_RING_SEED_PX = 1;
-  // How far (0..1) along the straight path from dot probe P to (x1, y1) the
-  // patch reaches: 1 when all the way.
-  const markReach = (joins, P, x1, y1) => {
-    const dx = x1 - P.px, dy = y1 - P.py;
-    const n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / MARK_STEP_PX));
-    let prev = P, tPrev = 0;
-    for (let k = 1; k <= n; k++){
-      const t = k / n, Q = surfaceAt(P.px + dx*t, P.py + dy*t);
-      if (Q && joins(prev, Q)){ prev = Q; tPrev = t; continue; }
-      let lo = tPrev, hi = t, loQ = prev;
-      for (let b = 0; b < MARK_CUT_STEPS; b++){
-        const m = (lo + hi) / 2, Qm = surfaceAt(P.px + dx*m, P.py + dy*m);
-        if (Qm && joins(loQ, Qm)){ lo = m; loQ = Qm; } else hi = m;
-      }
-      return lo;
-    }
-    return 1;
-  };
   for (const pass of stipplePasses){
     const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
     const stroke = pass.shape === 'stroke';
