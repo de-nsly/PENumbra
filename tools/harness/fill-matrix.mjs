@@ -71,9 +71,10 @@ const views = [{ name: 'scene', theta: app.orbit.theta, phi: app.orbit.phi,
                  pole: app.orbit.exactPole, ortho: !!app.scene.camera.ortho }, ...VIEWS];
 
 // A layer's element count: hatch segments from the worker, circle arcs as
-// pieces, a `paths` payload (Isolines, Flow) as polylines, a `dots` payload
-// (Stipple) as marks.
+// pieces (Circles, or an `arcs` payload — Halftone), a `paths` payload
+// (Isolines, Flow) as polylines, a `dots` payload (Stipple) as marks.
 const elements = (m, k) => (m.circlePatternSegs && m.circlePatternSegs[k]) ? m.circlePatternSegs[k].length
+  : (m.fills && m.fills[k] && m.fills[k].pieces) ? m.fills[k].pieces.length
   : (m.fills && m.fills[k] && m.fills[k].starts) ? m.fills[k].starts.length
   : (m.fills && m.fills[k] && (m.fills[k].circles || m.fills[k].strokes)) ? marksInDots(m.fills[k])
   : (m.groups[k] ? m.groups[k].length/4 : 0);

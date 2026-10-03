@@ -16,7 +16,8 @@
 
    A Circles layer (m.circlePatternSegs) goes through fill-emit.js's
    appendArcLayerD — the function renderResult calls — with an empty
-   texture stack; a newer fill type's `paths` payload (m.fills) through
+   texture stack, and so does an `arcs` payload in m.fills (Halftone's
+   `pieces`); a newer fill type's `paths` payload (m.fills) through
    pathsFromPayload + appendPolylineD, the same pair, and a `dots` payload
    (Stipple) through appendDotsD; a Hatch layer's
    segments come out one subpath each, which is what renderResult writes
@@ -48,15 +49,16 @@ const SEQ_CHAIN_LAYERS = { cv:1, ch:1, kv:1, kh:1 };   // Crease, and Curves (ch
    `d` string in solver-px units, exactly as the app would put it on the
    <path>. */
 export function layerPathD(m, key, { mmToPx = 1, mode = 'chained' } = {}){
-  const arcs = m.circlePatternSegs && m.circlePatternSegs[key];
+  const fill = m.fills && m.fills[key];
+  // Circles' arcs, or an `arcs` payload in m.fills (Halftone's rings).
+  const arcs = (m.circlePatternSegs && m.circlePatternSegs[key]) || (fill && fill.pieces);
   if (arcs){
-    // Circles has no 'raw' form: its pieces are the worker's own arcs, with
-    // nothing chained in between.
+    // No 'raw' form: the pieces are the worker's own arcs, with nothing
+    // chained in between.
     const d = [];
     appendArcLayerD(d, arcs, [], { geometry: LAYER_TYPES.circles.geometry, mmToPx }, null);
     return d.join(' ');
   }
-  const fill = m.fills && m.fills[key];
   if (fill && fill.pts){
     // A newer fill type's `paths` payload (Isolines): already whole
     // polylines from the worker, emitted one subpath each as renderResult
