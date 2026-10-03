@@ -547,7 +547,11 @@ export function buildLayerRows(){
     row.querySelector('.nm').textContent = name;
     fillPenSelect(pen, L.pen);
     layerEls[L.id] = { chk, pen, dash, sw };
-    pen.addEventListener('change', () => { L.pen = pen.value; applyLayerStyle(L.id); });
+    pen.addEventListener('change', () => {
+      L.pen = pen.value;
+      applyLayerStyle(L.id);
+      if (L.on && T.penWidth) markStale();   // its solve reads the pen's width (Halftone)
+    });
     dash.addEventListener('change', () => { L.dash = dash.value; applyLayerStyle(L.id); refreshStatusR(); });
     chk.addEventListener('change', () => {
       L.on = chk.checked;

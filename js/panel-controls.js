@@ -6,7 +6,7 @@
    object for the worker), the Generate/Auto-generate buttons, and
    the shadow/soft-shadow UI sync helpers.
    ================================================================ */
-import { $, APP_VERSION, isFormControlTarget, positionSegPill, worker } from './main.js';
+import { $, APP_VERSION, isFormControlTarget, penById, positionSegPill, worker } from './main.js';
 import { HATCH_CAP_PRESETS, SETTINGS, SHADOW_BUDGET_PRESETS, formatValue, settingById } from './settings.js';
 import { camera, lightVec, modelMesh, modelPivot, syncGroundCatcher, syncShadowCasting, updateLight, updateLightGizmo, updateModelRotation, vp } from './viewport/viewport3d.js';
 import { clearActiveView } from './viewport/saved-views.js';
@@ -170,7 +170,8 @@ function clearStale(){
      hatch   { id, type, tone, angleDeg, minS, maxS, thr }
      circles { id, type, tone, minS, maxS, thr, centerX, centerY }   (centre in worker px)
    Built from the type's settings schema (layers.js), one field per setting,
-   in schema order: its `pass` name or its own key. Every value is the
+   in schema order: its `pass` name or its own key — plus penW, the layer's
+   pen width in worker px, for a type marked penWidth. Every value is the
    layer's own; nothing is shared between passes except the segment cap.
    - Spacing is authored in mm (`unit:'mm'`) and converted here.
    - A `paperHalf` centre is set as an offset from the page centre and the
@@ -199,6 +200,7 @@ function fillPasses(layout, mmToPx){
     if (T.kind !== 'fill' || !L.on) continue;
     const pass = { id: L.id, type: L.type };
     for (const spec of T.settings) pass[spec.pass || spec.key] = passValue(spec, L[spec.key], soft, layout, mmToPx);
+    if (T.penWidth) pass.penW = mmToPx(penById(L.pen).width);
     out.push(pass);
   }
   return out;

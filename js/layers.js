@@ -76,6 +76,10 @@
    `paperHalf` centre becomes a worker-pixel position, any other `unit:'mm'`
    value is converted to worker pixels, and a `soft` one is sent as 0 while
    Soft shadows is off. Everything else goes as it is.
+   penWidth — the type's solve uses its pen's width (Halftone fills a dot
+   with rings one pen width apart): fillPasses adds it to the descriptor as
+   `penW`, in worker pixels, and a change of the layer's pen, or of that
+   pen's width in the library, re-solves instead of only restyling.
    thrFallback — only the loaders use it: the threshold an old scene's
    global slider stood for when it held no number.
    listName — the name in the Texture tab's layer list (layerListName),
