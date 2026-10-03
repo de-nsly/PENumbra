@@ -16,11 +16,9 @@ plan's were.
 ## 0. Status and handoff — read this first
 
 **As of 2026-10-03.** All committed on `new-shading-types`, and `verify-golden` is identical. The user
-has browser-tested everything through Phase 4 (Halftone) and is happy with it. The next phase is
-**Phase 5, Scribble (§10)**. Its spec predates the decisions in §0.1 (Invert on every fill layer,
-the Horizon, marks clipped at the outline, the shared probe), so read it against them. As with
-every phase, settle the type key and anything with a visible trade-off with the user before
-coding.
+has browser-tested everything through Phase 4 (Halftone) and is happy with it. **Phase 5, Scribble
+(§10), is built** and waits for the user's browser test (the checklist is in the §10 note). After
+it: fixture layers (`f13`, …) and goldens in their own commit, then the DONE note.
 
 | | state |
 |---|---|
@@ -31,7 +29,7 @@ coding.
 | Phase 3 (§8) | **done** — **Stipple** (`stipple`), geometry `dots`, marks clipped at the outline |
 | Horizon (§3.3) | **done** — a global toggle: the inverted ground fill stops at the horizon or fills the page |
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
-| Phase 5 (§10) | **next** — Scribble |
+| Phase 5 (§10) | **built, awaiting browser test** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points; goldens to follow |
 | Phases 6–7 (§11–§12) | not started — Flow on the surface, more fields |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
@@ -63,6 +61,9 @@ control id, or renaming one.**
   probe.
 - **Halftone** (2026-10-03, §9 note): coverage `c = 1 − (t / Below)^Gamma`; a dot's centre ring
   sized so the ink edge lands exactly on R; dots smaller than the smallest mark rounded by area.
+- **Scribble** (2026-10-03, §10 note): a **Turn** slider (0–4, default 1) weighs distance against
+  turning; strokes grow from both ends; Smooth is sampled to a polyline in the worker, so the
+  layer is plain `paths`; lone points are dropped; no Min length.
 - The user prefers to be **shown a proposal** for anything with a visible trade-off before it is
   coded, and to do **all browser tests themselves**. End each step with a short browser checklist.
 
@@ -79,7 +80,7 @@ control id, or renaming one.**
   - `skyFill`, plus `pickVisibleFace` and `coverPoint`.
 - **`refineSplits`, `HATCH_CAP`** (the Fill cap) and **`invertMesh`** (Invert's gate on the model,
   the same expression as Hatch's `meshInvertActive`).
-- **§7.55, shared by Flow, Stipple and Halftone:**
+- **§7.55, shared by Flow, Stipple, Halftone and Scribble:**
   - `samplerFor(pass, wantDir, ink)` builds a pass's probe: `rho` from tone (Gamma, `thr`,
     `castOnly`, Invert's complement, uniform, the ground, the area past the horizon) plus, when
     wanted, the field's screen direction. `ink` `'spacing'` (the default; Flow, Stipple) is a
@@ -100,6 +101,7 @@ control id, or renaming one.**
 - `streamlines.js` (the Flow tracer);
 - `poisson.js` (the Stipple sampler);
 - `halftone.js` (the Halftone grid, `dotRings`);
+- `scribble.js` (the Scribble tour, `scribbleTour`, and its spline, `strokePolyline`);
 - `random.js` (`seededRandom`, one generator per layer);
 - `geom-utils.js`, which has `packPaths` (the `paths` payload), `walkCircleSplit` (walks a ring
   against a point test) and `makeRingPiece` (the arc piece shape), both exported.
@@ -1313,6 +1315,77 @@ A dot of `n` rings is `n` closed subpaths, which the plot-order sort visits in s
 ---
 
 ## 10. Phase 5 — Scribble
+
+**BUILT 2026-10-03, awaiting the user's browser test**; fixture layers and goldens come after it.
+Type key `scribble`, name "Scribble". Before building, the spec was gone through against §0.1 and
+shown to the user as an interactive prototype that toured the same points three ways. The user's
+choices:
+1. **Turn**, a new slider from 0 to 4, default 1. The next point is the cheapest by
+   `d · (1 + turn · (1 − cos θ))`, θ being the turn the stroke would make. Turn 0 is the spec's
+   plain nearest neighbour, which zig-zags (mean turn about 61°); 1 gives smoother loops (about
+   38°). It is purely a matter of look and doesn't save pen lifts.
+2. **Lone points are dropped.** A zero-length subpath is not a mark. About 1.5% of points at Max
+   jump 2.5, but 19% at 1.2.
+3. **No Min length.** It would cut ink from small dark areas.
+4. **Smooth** stays, on by default, sampled to a polyline in the worker. The layer is plain `paths`
+   and takes the edge layers' texture filters. The spec's exact Béziers would have needed a new
+   output kind.
+
+Also built without a setting: **each stroke grows from both ends**. When the stroke dead-ends, it
+turns round and grows from its first point. In the prototype that gave 20–26% fewer pen lifts and
+30–40% longer strokes.
+
+What was built (one commit, `cbd25f0`):
+- **`js/worker/scribble.js`**, a new leaf (§3.7 had put the tour in `poisson.js`):
+  - `scribbleTour`: the tour over a grid of cells a quarter of Max spacing; visited points leave
+    their cell. A jump is limited by Max jump × the current point's own spacing.
+  - `strokePolyline`: a centripetal Catmull-Rom spline, each span sampled so the curve is never
+    more than 0.1 px off the posted polyline. The sample count comes from a bound on the span's
+    second derivative, so no simplification pass is needed (Flow's lives in its own leaf).
+- **`generate()` §7.9:**
+  - the points come from `poissonDots` with `samplerFor(pass, false)`, exactly as Stipple places
+    them, so Tone, Gamma, Below, Invert, the ground and the Horizon behave the same;
+  - two points may be joined only when `markReach` reaches all the way: the straight line stays
+    on the first point's patch. The edges are those Flow's lines and Stipple's marks stop at, and
+    with Stop at creases, hard creases;
+  - a smoothed span must pass the same walk along its curve, or it is drawn straight;
+  - posted with `packPaths`.
+- **The `scribble` schema**: Stipple's tone settings, then Max jump, Turn, Smooth, Stop at
+  creases, Seed and New seed each generate.
+
+Verified headlessly:
+- **The leaf**, with Poisson points over two discs, five seeds and five Max jump / Turn
+  combinations:
+  - every link stays on its disc, and no jump is longer than its limit;
+  - every point is used at most once, and the unused ones match the lone count;
+  - the spline goes through every point and is never more than 0.096 px off the true curve (the
+    tolerance is 0.1).
+- **The demo, arches and the knot**, six runs each (lit, straight with Turn 0, uniform, Ground,
+  Invert, Horizon), with an instrumented worker copy. It samples every posted stroke every 0.25 px
+  against its first point's shell:
+  - no stroke left its surface, except one on arches (uniform, Stop at creases off);
+  - that stroke's 7.9 px straight link jumps a sliver of visible ground under 1 px wide between
+    two parts of the same arch. This is the 2 px resolution of the patch walk that Flow and
+    Stipple share (`joins` is made for points about 2 px apart), not something new to Scribble.
+    It happened once in about 12 million samples over the 18 runs.
+
+Timings (Flat, defaults): the demo 0.55 s (11k points, 426 strokes); arches 0.2 s; the knot 0.6 s.
+The heaviest case, Invert with Ground over the whole page: 3.2 s on the demo (147k points, 5.2k
+strokes), about 2 s on arches and the knot.
+
+**Browser checklist for the user:**
+- add, duplicate, delete and reorder a Scribble layer; every setting, with Max spacing, Below and
+  Gamma hidden while uniform;
+- Turn 0 against 1 and 4; Smooth on and off; Max jump low (more, shorter strokes and dropped
+  points) and high;
+- Seed and New seed each generate;
+- Flat vs Smooth shading; Soft, Cast, Ground, Invert and Horizon;
+- strokes stop at the outline, and with Stop at creases at hard creases;
+- a texture stack (break at corners, trim/extend, overshoot, wobble, gaps);
+- Add to Layout; export in both modes with the plot sort; a `.pen` round trip; the Blender
+  import.
+
+The spec as written before the work:
 
 A separate type (`scribble`, geometry `paths`) rather than a Stipple mark. Its output is polylines that
 take the `paths` filters, while Stipple's `dots` take none, and a type's geometry is fixed, so the two
