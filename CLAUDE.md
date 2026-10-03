@@ -36,9 +36,9 @@ the Flow type, `js/worker/streamlines.js`, seeded by `js/worker/random.js`, with
 Axis fields) and Phase 3 (§8: the Stipple type, `js/worker/poisson.js`, geometry `dots`, marks
 clipped at the outline). Also global since then: the **Horizon** toggle (under Invert shadows) — the
 inverted ground fill of Hatch, Circles, Flow and Stipple stops at the horizon instead of filling the
-page (`skyFill` in `generate()`). Phase 4 (§9: the Halftone type, `js/worker/halftone.js`, geometry
-`arcs`, dots filled with rings one pen width apart, so its solve reads the pen's width — `penWidth`
-on the type) is built and awaiting the user's browser test; its goldens come after it.
+page (`skyFill` in `generate()`). And Phase 4 (§9: the Halftone type, `js/worker/halftone.js`,
+geometry `arcs`, dots filled with rings one pen width apart, so its solve reads the pen's width —
+`penWidth` on the type). Phase 5, Scribble (§10), is next.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
@@ -54,7 +54,7 @@ There is no lint or build step. Two checks:
    node tools/harness/verify-golden.mjs
    ```
    must end with `RESULT: all golden outputs identical`. It covers every layer the app draws (edges,
-   Curves, Hatch, Circles, Isolines, Flow, Stipple — the fill layers under seven shadow configurations,
+   Curves, Hatch, Circles, Isolines, Flow, Stipple, Halftone — the fill layers under seven shadow configurations,
    Horizon included) on the built-in demo
    mesh, the committed fixtures in `tools/harness/fixtures/`, and `pen_files/arches.pen` (a local
    file, not in the repo; the run skips it when absent). Any refactor that is meant to be

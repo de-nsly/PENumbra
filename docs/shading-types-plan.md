@@ -16,9 +16,11 @@ plan's were.
 ## 0. Status and handoff — read this first
 
 **As of 2026-10-03.** All committed on `new-shading-types`, and `verify-golden` is identical. The user
-has browser-tested everything through Phase 3 and the Horizon toggle, and is happy with it.
-**Phase 4, Halftone (§9), is built** and waits for the user's browser test (the checklist is in the
-§9 note). After it: fixture layers (`f11`, …) and goldens in their own commit, then the DONE note.
+has browser-tested everything through Phase 4 (Halftone) and is happy with it. The next phase is
+**Phase 5, Scribble (§10)**. Its spec predates the decisions in §0.1 (Invert on every fill layer,
+the Horizon, marks clipped at the outline, the shared probe), so read it against them. As with
+every phase, settle the type key and anything with a visible trade-off with the user before
+coding.
 
 | | state |
 |---|---|
@@ -28,8 +30,9 @@ has browser-tested everything through Phase 3 and the Horizon toggle, and is hap
 | Phase 2 (§7) | **done** — **Flow** (`flow`), screen-space streamlines, Light / Camera / Axis fields |
 | Phase 3 (§8) | **done** — **Stipple** (`stipple`), geometry `dots`, marks clipped at the outline |
 | Horizon (§3.3) | **done** — a global toggle: the inverted ground fill stops at the horizon or fills the page |
-| Phase 4 (§9) | **built, awaiting browser test** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart; goldens to follow |
-| Phases 5–7 (§10–§12) | not started — Scribble, Flow on the surface, more fields |
+| Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
+| Phase 5 (§10) | **next** — Scribble |
+| Phases 6–7 (§11–§12) | not started — Flow on the surface, more fields |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
 spec, and how it was verified, with commit hashes. The spec text is kept below each note.
@@ -123,21 +126,15 @@ control id, or renaming one.**
 - `layerPathD` (`svg.mjs`) renders any layer as the app does. It knows `circlePatternSegs`, and
   `fills` paths, dots and arcs pieces.
 - `fill-matrix.mjs`: 7 shadow configurations × 5 views, the element count per type.
-- `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f10` (Isolines, Flow and
-  Stipple). Next free fixture id: `f11`.
+- `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f12` (Isolines, Flow,
+  Stipple and Halftone). Next free fixture id: `f13`.
 
-### 0.3 Phase 4 (Halftone) — what is left
+### 0.3 Phase 4 (Halftone) — done
 
-All of the list below was settled and built on 2026-10-03; the §9 note says how. What is left:
-1. **The user's browser test** (the checklist in the §9 note).
-2. **Fixture layers and goldens** in their own commit, once the user accepts the look:
-   - two Halftone layers in `fixtureFillLayers()` from `f11`: the defaults with lighting, and a
-     second, uniform, with its own centre, angle, grid spacing and Max dot;
-   - re-make the fixture files (`make-fixtures.mjs`), capture with `--capture-missing`, and
-     mutation-test the new goldens (§0.4);
-   - note that the harness resolves pens from the default library, so a fixture's ring spacing
-     follows the default pen `p5`'s width (0.2 mm).
-3. **The DONE note** at the head of §9, with the commit hashes.
+All of the list below was settled, built, browser-tested and given goldens on 2026-10-03; the §9
+note says how. One thing to know: the harness resolves pens from the default library, so the
+Halftone fixtures' ring spacing follows the default pen `p5`'s width (0.2 mm). Changing that
+default moves `f11`/`f12`'s goldens.
 
 The list as it stood before the work:
 
@@ -1180,8 +1177,20 @@ Variable-radius Poisson disk sampling (Bridson's algorithm) in screen px:
 
 ## 9. Phase 4 — Halftone
 
-**BUILT 2026-10-03, awaiting the user's browser test**; fixture layers and goldens come after it
-(§13). Type key `halftone`, name "Halftone". The user chose all four proposals from §0.3, shown
+**DONE 2026-10-03**, browser-tested by the user ("all tests pass"). Type key `halftone`, name
+"Halftone". Commits: `a2ff98b` (markReach hoisted, makeRingPiece exported), `d081d72` (the harness
+reads an arcs payload), `62e08cc` (`penWidth`), `2342360` (Halftone), `08e6b12` (goldens).
+
+**Goldens:** fixture layers `f11` (the defaults, lighting) and `f12` (uniform, a 3 mm grid at 15°,
+Max dot 0.7, off-centre, Stop at creases off) joined the fill matrix of both scenes. Old against new,
+entry by entry: all 455 earlier (view, layer) entries per scene identical; only `f11`/`f12` were
+added, and the `_all` coverage record moved with them. Nothing hit the cap. Mutation tests on
+`demo-fills`:
+- perturbing Gamma in the coverage map moved `f11` only, in every configuration but Ground only;
+  `f12` (uniform) held;
+- perturbing the ring step in `dotRings` moved `f11` and `f12` and nothing else.
+
+The user chose all four proposals from §0.3, shown
 to them as an interactive page comparing ring rules and tone maps:
 1. **Tone map:** coverage `c = 1 − (t / Below)^Gamma` below Below, 0 above it. The dot shrinks
    smoothly to nothing at Below, and Gamma > 1 darkens the mid-tones, the same direction as on
@@ -1238,7 +1247,7 @@ arches 0.3 s; the knot (26k triangles) 0.73 s. The heaviest case, a 4 mm grid wi
 inverted over the whole page: 4.5–5.5 s on all three for 43k–95k rings (where that time goes
 was not profiled).
 
-**Browser checklist for the user:**
+**Browser checklist** (all passed, 2026-10-03):
 - add, duplicate, delete and reorder a Halftone layer; every setting, with Below and Gamma hidden
   while uniform;
 - the centre gizmo moves the grid, and a paper change keeps it;
