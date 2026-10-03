@@ -15,9 +15,10 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-02.** All committed on `new-shading-types`, and `verify-golden` is identical. The user
-has browser-tested everything through Phase 3 and the Horizon toggle, and is happy with it. The next
-session starts **Phase 4, Halftone (§9)**: read §0.3 before writing any code.
+**As of 2026-10-03.** All committed on `new-shading-types`, and `verify-golden` is identical. The user
+has browser-tested everything through Phase 3 and the Horizon toggle, and is happy with it.
+**Phase 4, Halftone (§9), is built** and waits for the user's browser test (the checklist is in the
+§9 note). After it: fixture layers (`f11`, …) and goldens in their own commit, then the DONE note.
 
 | | state |
 |---|---|
@@ -27,7 +28,7 @@ session starts **Phase 4, Halftone (§9)**: read §0.3 before writing any code.
 | Phase 2 (§7) | **done** — **Flow** (`flow`), screen-space streamlines, Light / Camera / Axis fields |
 | Phase 3 (§8) | **done** — **Stipple** (`stipple`), geometry `dots`, marks clipped at the outline |
 | Horizon (§3.3) | **done** — a global toggle: the inverted ground fill stops at the horizon or fills the page |
-| Phase 4 (§9) | **next** — Halftone |
+| Phase 4 (§9) | **built, awaiting browser test** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart; goldens to follow |
 | Phases 5–7 (§10–§12) | not started — Scribble, Flow on the surface, more fields |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
@@ -55,7 +56,10 @@ control id, or renaming one.**
   Flow's lines end on, and with **Stop at creases** (default on) at hard creases.
 - **Horizon** (a global toggle under Invert shadows, off by default): the inverted ground fill of
   every type that fills the ground (Hatch, Circles, Flow, Stipple) stops at the horizon or covers
-  the page. One flag, `skyFill`, in `generate()` §6.95. Halftone must honour it too (§0.3).
+  the page. One flag, `skyFill`, in `generate()` §6.95. Halftone honours it through the shared
+  probe.
+- **Halftone** (2026-10-03, §9 note): coverage `c = 1 − (t / Below)^Gamma`; a dot's centre ring
+  sized so the ink edge lands exactly on R; dots smaller than the smallest mark rounded by area.
 - The user prefers to be **shown a proposal** for anything with a visible trade-off before it is
   coded, and to do **all browser tests themselves**. End each step with a short browser checklist.
 
@@ -72,16 +76,17 @@ control id, or renaming one.**
   - `skyFill`, plus `pickVisibleFace` and `coverPoint`.
 - **`refineSplits`, `HATCH_CAP`** (the Fill cap) and **`invertMesh`** (Invert's gate on the model,
   the same expression as Hatch's `meshInvertActive`).
-- **§7.55, shared by Flow and Stipple:**
-  - `samplerFor(pass, wantDir)` builds a pass's probe: density `rho` from tone (Gamma, `thr`,
-    `castOnly`, Invert's complement, uniform, the density floor `minS/maxS`, the ground, the area
-    past the horizon) plus, when wanted, the field's screen direction.
-    **Note:** its `rho` is a *spacing* density built from `minS`/`maxS`; Halftone has neither (§0.3).
+- **§7.55, shared by Flow, Stipple and Halftone:**
+  - `samplerFor(pass, wantDir, ink)` builds a pass's probe: `rho` from tone (Gamma, `thr`,
+    `castOnly`, Invert's complement, uniform, the ground, the area past the horizon) plus, when
+    wanted, the field's screen direction. `ink` `'spacing'` (the default; Flow, Stipple) is a
+    spacing density from `minS`/`maxS` with its floor; `'coverage'` (Halftone) is a dot's share of
+    its largest area.
   - `joinsFor(creaseStop)` → `joins(P, Q)`, the same-surface-patch test: surface, shell, depth
     continuity, hard crease. It is made for points at most about 2 px apart.
   - `surfaceAt(px, py)`, which surface is at a point.
-- **§7.7, Stipple:** `markReach(joins, P, x, y)` walks from a dot to a point in 2 px steps and
-  bisects onto the edge. **It lives inside the Stipple block — hoist it to §7.55 to reuse it.**
+  - `markReach(joins, P, x, y)` (just after the block) walks from a dot to a point in 2 px steps
+    and bisects onto the edge; `MARK_RING_SEED_PX`, the ring walk's seed pitch.
 - **Other helpers:**
   - `cornerNormals()`: corner normals rotated with the Rotate panel, lazily;
   - `M.hardEdgeDeg`: the Smoothing angle, sent with every load;
@@ -91,9 +96,10 @@ control id, or renaming one.**
 - `isolines.js`;
 - `streamlines.js` (the Flow tracer);
 - `poisson.js` (the Stipple sampler);
+- `halftone.js` (the Halftone grid, `dotRings`);
 - `random.js` (`seededRandom`, one generator per layer);
-- `geom-utils.js`, which has `packPaths` (the `paths` payload), `walkCircleSplit` (exported; walks
-  a ring against a point test) and `makeRingPiece` (**not exported yet**; the arc piece shape).
+- `geom-utils.js`, which has `packPaths` (the `paths` payload), `walkCircleSplit` (walks a ring
+  against a point test) and `makeRingPiece` (the arc piece shape), both exported.
 
 **Main thread:**
 - **The settings schema** (`LAYER_TYPES`, `layers.js`):
@@ -102,23 +108,38 @@ control id, or renaming one.**
   - `unit:'mm'` is converted to worker px, `soft` zeroed without Soft shadows, `paperHalf` makes a
     page-centre pair (the centre gizmo and paper rescale follow it, `layerCentreKeys`);
   - `rerollIf` names the checkbox that re-rolls a slider each generate (`rerollSeeds`, called from
-    `doGenerate`).
+    `doGenerate`);
+  - `penWidth` on a type adds the pen's width to the descriptor (`penW`) and makes pen changes
+    re-solve (Halftone).
 - **Rendering by `geometry`:**
-  - `renderResult` has `paths`, `arcs` (Circles' `circlePatternSegs[id]` **or a `fills[id].pieces`
-    payload** — the branch exists, unused so far), `dots` and `lines` (Hatch);
+  - `renderResult` has `paths`, `arcs` (Circles' `circlePatternSegs[id]` or a `fills[id].pieces`
+    payload — Halftone's), `dots` and `lines` (Hatch);
   - `fill-emit.js` (shared with the harness) has `pathsFromPayload`, `appendArcLayerD`,
     `appendDotsD` and `marksInDots`.
 - **Globals:** `horizon` (control id, persisted) beside `invertShadows`; `syncShadowUI` dims it
   unless Invert and Ground shadow are on.
 
 **Harness** (`tools/harness`):
-- `layerPathD` (`svg.mjs`) renders any layer as the app does. It knows `circlePatternSegs`, `fills`
-  paths and `fills` dots — **not yet `fills` arcs pieces**.
+- `layerPathD` (`svg.mjs`) renders any layer as the app does. It knows `circlePatternSegs`, and
+  `fills` paths, dots and arcs pieces.
 - `fill-matrix.mjs`: 7 shadow configurations × 5 views, the element count per type.
 - `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f10` (Isolines, Flow and
   Stipple). Next free fixture id: `f11`.
 
-### 0.3 Phase 4 (Halftone) — settle these first, then build
+### 0.3 Phase 4 (Halftone) — what is left
+
+All of the list below was settled and built on 2026-10-03; the §9 note says how. What is left:
+1. **The user's browser test** (the checklist in the §9 note).
+2. **Fixture layers and goldens** in their own commit, once the user accepts the look:
+   - two Halftone layers in `fixtureFillLayers()` from `f11`: the defaults with lighting, and a
+     second, uniform, with its own centre, angle, grid spacing and Max dot;
+   - re-make the fixture files (`make-fixtures.mjs`), capture with `--capture-missing`, and
+     mutation-test the new goldens (§0.4);
+   - note that the harness resolves pens from the default library, so a fixture's ring spacing
+     follows the default pen `p5`'s width (0.2 mm).
+3. **The DONE note** at the head of §9, with the commit hashes.
+
+The list as it stood before the work:
 
 Spec: §9. Before coding:
 1. **Ask the user:**
@@ -1159,10 +1180,78 @@ Variable-radius Poisson disk sampling (Bridson's algorithm) in screen px:
 
 ## 9. Phase 4 — Halftone
 
-**Next.** Start from §0.3: what to settle with the user first (the type key, how tone becomes dot
-coverage now that Halftone has no Min/Max spacing) and what to add before the grid itself (the pen
-width in the descriptor, staleness on pen edits, the `arcs` payload in the harness, hoisting
-`markReach`). The spec below predates the CAD-axis, Invert, Horizon and clipping work.
+**BUILT 2026-10-03, awaiting the user's browser test**; fixture layers and goldens come after it
+(§13). Type key `halftone`, name "Halftone". The user chose all four proposals from §0.3, shown
+to them as an interactive page comparing ring rules and tone maps:
+1. **Tone map:** coverage `c = 1 − (t / Below)^Gamma` below Below, 0 above it. The dot shrinks
+   smoothly to nothing at Below, and Gamma > 1 darkens the mid-tones, the same direction as on
+   Flow and Stipple. `samplerFor(pass, wantDir, 'coverage')` (§7.55) gives it, with Invert's
+   `1 − c` and no floor; uniform, the ground and `skyFill` are unchanged.
+2. **Ring rule (changed from step 3 below):** rings at `R − w/2`, then every `w` inward while
+   above `w/2`, and **one centre ring sized to close the hole** they leave,
+   `max(w/4, hole − w/2)`, so the ink edge lands exactly on `R` (π R², to float precision, for
+   every R past the smallest mark). The spec's fixed `w/4` centre left a ring-shaped gap in some
+   dots, and drew every dot between `w/4` and `w` at one size (ink radius 0.75 w), a flat step in
+   the light tones.
+3. **Dots smaller than the smallest mark** (a `w/4` ring, ink radius 0.75 w): **rounded by
+   area.** Drawn at that mark when they ask for at least half its area, skipped otherwise. The
+   smallest mark is also never under 0.05 px.
+4. **Stop at creases** checkbox (default on), as Flow and Stipple have.
+
+What was built:
+- **Output-neutral first:** `markReach` hoisted out of Stipple's block to just after §7.55;
+  `makeRingPiece` exported; the harness renders and counts `fills[id].pieces` (`layerPathD`,
+  `fill-matrix.mjs`).
+- **`penWidth`** on a type (`LAYER_TYPES`) makes `fillPasses` add `penW`, the pen's width in
+  worker px. While such a layer is on, changing its pen (`layer-rows.js`), editing that pen's width
+  (`pen-library.js`), or deleting its pen (moving it to another) calls `markStale()`. A Layout
+  block never re-solves.
+- **`js/worker/halftone.js`**, a leaf: `dotRings(R, w)` and `halftoneDots(…)`, the grid over
+  `groundPageBounds` through the layer's centre, turned by Angle (Hatch's convention), one probe
+  per grid point, capped on the ring count.
+- **`generate()` §7.8:** each dot is clipped like a Stipple ring (`walkCircleSplit` with
+  `markReach`). Only the outer ring is walked first; when it stays whole, every ring inside does
+  too, since each lies on the same rays from the centre. Rings under 0.5 px aren't walked, as for
+  Stipple. Each ring gets its own `ringIdx`, so the arc texture filters' spacing jitter moves every
+  ring on its own. Posted as `fills[id] = { pieces }`, rendered by `renderResult`'s existing
+  `arcs` branch.
+
+Verified headlessly:
+- the leaf, with synthetic probes: ink area exactly π R² for every dot past the smallest mark
+  (pen widths 0.2–2.5 px); rings `w` apart, outer ones above `w/2`, the centre one in
+  `[w/4, w/2]`; small dots rounded by area; grid points exactly on the rotated grid at 0/15/45/75/
+  90°, none outside the page; the cap;
+- the demo scene, with an instrumented worker copy that samples every posted ring every 0.25 px
+  against its dot's shell. **No cut arc ever left its patch.** Some whole inner rings stray:
+  11–58 per run, out of 30k–141k rings, over six runs (lit, uniform, a 4 mm grid with Max dot
+  0.7, Invert with Ground, Horizon):
+  - rings under 0.5 px, which aren't walked: at most 0.45 px past the edge, under the 0.56 px
+    pen;
+  - larger whole rings: under 0.15 px, the walk's graze limit.
+- the look: lit, inverted with Ground shadow, uniform, Horizon.
+
+  The same check on `arches.pen` and `knot.pen`, six runs each: the same picture, no cut arc
+  across, whole rings at most 0.39 px past the edge against a 0.8 px pen.
+
+Timings (Flat, defaults: 2 mm grid, 0.2 mm pen): the demo 0.65 s for 14.8k dots and 46k rings;
+arches 0.3 s; the knot (26k triangles) 0.73 s. The heaviest case, a 4 mm grid with Max dot 0.7,
+inverted over the whole page: 4.5–5.5 s on all three for 43k–95k rings (where that time goes
+was not profiled).
+
+**Browser checklist for the user:**
+- add, duplicate, delete and reorder a Halftone layer; every setting, with Below and Gamma hidden
+  while uniform;
+- the centre gizmo moves the grid, and a paper change keeps it;
+- change the layer's pen, and edit that pen's width in the Pen library: the preview goes stale and
+  re-solves, with the rings re-spaced. Add to Layout, then override the block's pen: its rings
+  stay as drawn;
+- Flat vs Smooth shading; Soft, Cast, Ground, Invert and Horizon;
+- dots clipped at the outline, and with Stop at creases at hard creases;
+- a texture stack (trim, overshoot, spacing jitter, wobble, gaps);
+- export in both modes with the plot sort, a `.pen` round trip, and the Blender import.
+
+The spec as written before the work (it predates the CAD-axis, Invert, Horizon and clipping
+work):
 
 ### 9.1 Settings (`halftone`, geometry `arcs`)
 

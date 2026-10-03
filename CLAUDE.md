@@ -36,7 +36,9 @@ the Flow type, `js/worker/streamlines.js`, seeded by `js/worker/random.js`, with
 Axis fields) and Phase 3 (§8: the Stipple type, `js/worker/poisson.js`, geometry `dots`, marks
 clipped at the outline). Also global since then: the **Horizon** toggle (under Invert shadows) — the
 inverted ground fill of Hatch, Circles, Flow and Stipple stops at the horizon instead of filling the
-page (`skyFill` in `generate()`). Phase 4, Halftone (§9), is next.
+page (`skyFill` in `generate()`). Phase 4 (§9: the Halftone type, `js/worker/halftone.js`, geometry
+`arcs`, dots filled with rings one pen width apart, so its solve reads the pen's width — `penWidth`
+on the type) is built and awaiting the user's browser test; its goldens come after it.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
@@ -138,6 +140,8 @@ you're editing first.
      (Jobard–Lefer), driven by a probe and a joins callback `generate()` builds (§7.6).
    - `poisson.js` — the Stipple fill type's sampler: variable-radius Poisson disk sampling (Bridson),
      driven by the probe `generate()` builds (`samplerFor`, §7.55, shared with Flow).
+   - `halftone.js` — the Halftone fill type's grid of dots and the rings that fill each one
+     (`dotRings`), driven by the same probe in its coverage mode; clipping stays in `generate()` §7.8.
    - `random.js` — `seededRandom`, the seeded PRNG every random fill type draws from (one per layer).
    - `geom-utils.js` also holds `packPaths`, the `paths` payload every polyline fill type posts.
    - `solver.js` — `generate()`/`generateRawEdges()` (the actual HLR solve) and the `self.onmessage`
@@ -184,8 +188,8 @@ selects, checkboxes, `showIf`), which also drives the row's controls and the wor
 from the type plus the layer's number among its type (`layerName`), never stored. The instance is the
 state; the Lines-tab rows (`layerEls`, `layer-rows.js`) are a view of it. `texture` is an ordered stack of
 filter entries typed by `TEXTURE_FILTERS`; an empty stack is no texture. Every layer applies its own —
-a type's `geometry` (`paths` for edge layers, Isolines and Flow, `lines` hatch, `arcs` circles, `dots`
-Stipple, which takes none) decides which filters it can hold; edge layers are chained into `{pts, closed}` pieces first (`silhouettePieces`/`contourPieces`/
+a type's `geometry` (`paths` for edge layers, Isolines and Flow, `lines` hatch, `arcs` Circles and
+Halftone, `dots` Stipple, which takes none) decides which filters it can hold; edge layers are chained into `{pts, closed}` pieces first (`silhouettePieces`/`contourPieces`/
 `creasePieces`, `chain.js`), see `docs/refactor-plan.md` §10. Order is the drawing-priority hierarchy:
 higher entries win ink-avoidance against lower ones, and the array is walked in reverse when painting so
 the highest-priority layer ends up on top. Toggling any single layer can change what survives in every
