@@ -16,9 +16,10 @@ plan's were.
 ## 0. Status and handoff — read this first
 
 **As of 2026-10-03.** All committed on `new-shading-types`, and `verify-golden` is identical. The user
-has browser-tested everything through Phase 4 (Halftone) and is happy with it. **Phase 5, Scribble
-(§10), is built** and waits for the user's browser test (the checklist is in the §10 note). After
-it: fixture layers (`f13`, …) and goldens in their own commit, then the DONE note.
+has browser-tested everything through Phase 5 (Scribble) and is happy with it: all five planned
+fill types are done. What remains is optional and not yet asked for: **Phase 6, Flow traced on
+the surface (§11)**, and **Phase 7, more fields (§12)**. §14 lists the open questions. Ask the
+user which, if any, comes next.
 
 | | state |
 |---|---|
@@ -29,7 +30,7 @@ it: fixture layers (`f13`, …) and goldens in their own commit, then the DONE n
 | Phase 3 (§8) | **done** — **Stipple** (`stipple`), geometry `dots`, marks clipped at the outline |
 | Horizon (§3.3) | **done** — a global toggle: the inverted ground fill stops at the horizon or fills the page |
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
-| Phase 5 (§10) | **built, awaiting browser test** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points; goldens to follow |
+| Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
 | Phases 6–7 (§11–§12) | not started — Flow on the surface, more fields |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
@@ -128,8 +129,8 @@ control id, or renaming one.**
 - `layerPathD` (`svg.mjs`) renders any layer as the app does. It knows `circlePatternSegs`, and
   `fills` paths, dots and arcs pieces.
 - `fill-matrix.mjs`: 7 shadow configurations × 5 views, the element count per type.
-- `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f12` (Isolines, Flow,
-  Stipple and Halftone). Next free fixture id: `f13`.
+- `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f14` (Isolines, Flow,
+  Stipple, Halftone and Scribble). Next free fixture id: `f15`.
 
 ### 0.3 Phase 4 (Halftone) — done
 
@@ -1316,8 +1317,17 @@ A dot of `n` rings is `n` closed subpaths, which the plot-order sort visits in s
 
 ## 10. Phase 5 — Scribble
 
-**BUILT 2026-10-03, awaiting the user's browser test**; fixture layers and goldens come after it.
-Type key `scribble`, name "Scribble". Before building, the spec was gone through against §0.1 and
+**DONE 2026-10-03**, browser-tested by the user ("everything works"). Type key `scribble`, name
+"Scribble". Commits: `cbd25f0` (Scribble), `fc9f9c1` (goldens).
+
+**Goldens:** fixture layers `f13` (the defaults, lighting) and `f14` (uniform, Min spacing 1.2 mm,
+Max jump 4, Turn 0, Smooth off, Stop at creases off) joined the fill matrix of both scenes. Old
+against new, entry by entry: all 525 earlier entries per scene identical; only `f13`/`f14` added,
+and the `_all` coverage record with them. Nothing hit the cap. Mutation tests on `demo-fills`:
+- perturbing the Turn cost moved `f13` only; `f14` (Turn 0) held;
+- perturbing the jump reach moved `f13` and `f14` and nothing else.
+
+Before building, the spec was gone through against §0.1 and
 shown to the user as an interactive prototype that toured the same points three ways. The user's
 choices:
 1. **Turn**, a new slider from 0 to 4, default 1. The next point is the cheapest by
@@ -1373,7 +1383,7 @@ Timings (Flat, defaults): the demo 0.55 s (11k points, 426 strokes); arches 0.2 
 The heaviest case, Invert with Ground over the whole page: 3.2 s on the demo (147k points, 5.2k
 strokes), about 2 s on arches and the knot.
 
-**Browser checklist for the user:**
+**Browser checklist** (all passed, 2026-10-03):
 - add, duplicate, delete and reorder a Scribble layer; every setting, with Max spacing, Below and
   Gamma hidden while uniform;
 - Turn 0 against 1 and 4; Smooth on and off; Max jump low (more, shorter strokes and dropped

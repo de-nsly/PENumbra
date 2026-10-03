@@ -38,9 +38,9 @@ clipped at the outline). Also global since then: the **Horizon** toggle (under I
 inverted ground fill of Hatch, Circles, Flow and Stipple stops at the horizon instead of filling the
 page (`skyFill` in `generate()`). And Phase 4 (§9: the Halftone type, `js/worker/halftone.js`,
 geometry `arcs`, dots filled with rings one pen width apart, so its solve reads the pen's width —
-`penWidth` on the type). Phase 5 (§10: the Scribble type, `js/worker/scribble.js`, a turn-aware
-tour through Stipple's points, geometry `paths`) is built and awaiting the user's browser test; its
-goldens come after it.
+`penWidth` on the type), and Phase 5 (§10: the Scribble type, `js/worker/scribble.js`, a
+turn-aware tour through Stipple's points, geometry `paths`). All five planned types are done;
+Phases 6–7 (Flow on the surface, more fields) are optional and not yet asked for.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
@@ -56,7 +56,7 @@ There is no lint or build step. Two checks:
    node tools/harness/verify-golden.mjs
    ```
    must end with `RESULT: all golden outputs identical`. It covers every layer the app draws (edges,
-   Curves, Hatch, Circles, Isolines, Flow, Stipple, Halftone — the fill layers under seven shadow configurations,
+   Curves, Hatch, Circles, Isolines, Flow, Stipple, Halftone, Scribble — the fill layers under seven shadow configurations,
    Horizon included) on the built-in demo
    mesh, the committed fixtures in `tools/harness/fixtures/`, and `pen_files/arches.pen` (a local
    file, not in the repo; the run skips it when absent). Any refactor that is meant to be
