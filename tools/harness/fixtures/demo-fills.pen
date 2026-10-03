@@ -368,6 +368,44 @@
    "creaseStop": false,
    "centerX": 30,
    "centerY": -20
+  },
+  {
+   "id": "f13",
+   "type": "scribble",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "lighting",
+   "minSpacing": 0.6,
+   "maxSpacing": 3,
+   "threshold": 0.92,
+   "gamma": 1,
+   "maxJump": 2.5,
+   "turn": 1,
+   "smooth": true,
+   "creaseStop": true,
+   "seed": 1,
+   "seedRandom": false
+  },
+  {
+   "id": "f14",
+   "type": "scribble",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "uniform",
+   "minSpacing": 1.2,
+   "maxSpacing": 3,
+   "threshold": 0.92,
+   "gamma": 1,
+   "maxJump": 4,
+   "turn": 0,
+   "smooth": false,
+   "creaseStop": false,
+   "seed": 5,
+   "seedRandom": false
   }
  ]
 }

@@ -16,7 +16,9 @@
      the camera field, uniform, at an angle); then two Stipple layers with
      fixed seeds (circle marks with lighting; strokes along the camera
      field, uniform); then two Halftone layers (the defaults with
-     lighting; a coarser grid, uniform, off-centre and turned).
+     lighting; a coarser grid, uniform, off-centre and turned); then two
+     Scribble layers with fixed seeds (the defaults with lighting;
+     uniform, Turn 0, straight, a longer jump).
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),
@@ -56,6 +58,12 @@ export function fixtureFillLayers(){
     // library's p5.
     newFillLayer('halftone', 'f11', { on: true }),
     newFillLayer('halftone', 'f12', { on: true, tone: 'uniform', centerX: 30, centerY: -20, angleDeg: 15, pitch: 3, maxDot: 0.7, creaseStop: false }),
+    // Scribble (plan §10), each with a fixed seed: the defaults with
+    // lighting (smoothed, Turn 1), and the other side of every choice —
+    // uniform, plain nearest neighbour, straight, a longer jump, Stop at
+    // creases off.
+    newFillLayer('scribble', 'f13', { on: true, seed: 1 }),
+    newFillLayer('scribble', 'f14', { on: true, tone: 'uniform', minSpacing: 1.2, maxJump: 4, turn: 0, smooth: false, creaseStop: false, seed: 5 }),
   ];
 }
 export const FIXTURE_FILL_IDS = fixtureFillLayers().map(L => L.id);

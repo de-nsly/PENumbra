@@ -48,7 +48,7 @@ layer the app draws is covered, except the two things in the last section:
   SHA-256, in `golden/combined-sha256.txt`.
 - **fill matrix** — `fill-matrix.mjs`, golden `golden/fills-<scene>.json`:
   every enabled fill layer (four Hatch, three Circles, two Isolines, two
-  Flow, two Stipple, two Halftone, with Tone: uniform among them —
+  Flow, two Stipple, two Halftone, two Scribble, with Tone: uniform among them —
   `fixture-defs.mjs`)
   under seven shadow configurations (Soft / Soft+Cast / Cast only / all /
   all+Invert / Ground only / all+Invert+Horizon, Flat shading) at five
