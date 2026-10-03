@@ -15,7 +15,8 @@
      then two Flow layers with fixed seeds (the light field with lighting;
      the camera field, uniform, at an angle); then two Stipple layers with
      fixed seeds (circle marks with lighting; strokes along the camera
-     field, uniform).
+     field, uniform); then two Halftone layers (the defaults with
+     lighting; a coarser grid, uniform, off-centre and turned).
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),
@@ -49,6 +50,12 @@ export function fixtureFillLayers(){
     // the camera field, uniform.
     newFillLayer('stipple',  'f9',  { on: true, minSpacing: 1, radius: 0.4, seed: 1 }),
     newFillLayer('stipple',  'f10', { on: true, tone: 'uniform', shape: 'stroke', strokeDir: 'field', field: 'camera', length: 1.5, minSpacing: 1.5, seed: 3 }),
+    // Halftone (plan §9): the defaults with lighting, and a coarser grid,
+    // uniform, off-centre, at another angle with bigger dots and Stop at
+    // creases off. Rings are spaced by the pen's width: the default
+    // library's p5.
+    newFillLayer('halftone', 'f11', { on: true }),
+    newFillLayer('halftone', 'f12', { on: true, tone: 'uniform', centerX: 30, centerY: -20, angleDeg: 15, pitch: 3, maxDot: 0.7, creaseStop: false }),
   ];
 }
 export const FIXTURE_FILL_IDS = fixtureFillLayers().map(L => L.id);

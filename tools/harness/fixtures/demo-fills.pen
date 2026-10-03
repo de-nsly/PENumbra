@@ -334,6 +334,40 @@
    "creaseStop": true,
    "seed": 3,
    "seedRandom": false
+  },
+  {
+   "id": "f11",
+   "type": "halftone",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "lighting",
+   "pitch": 2,
+   "angleDeg": 45,
+   "maxDot": 0.5,
+   "threshold": 0.92,
+   "gamma": 1,
+   "creaseStop": true,
+   "centerX": 0,
+   "centerY": 0
+  },
+  {
+   "id": "f12",
+   "type": "halftone",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "uniform",
+   "pitch": 3,
+   "angleDeg": 15,
+   "maxDot": 0.7,
+   "threshold": 0.92,
+   "gamma": 1,
+   "creaseStop": false,
+   "centerX": 30,
+   "centerY": -20
   }
  ]
 }
