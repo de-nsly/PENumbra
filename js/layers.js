@@ -171,8 +171,14 @@ export const LAYER_TYPES = {
   // letter like Isolines'. Gamma bends how spacing follows brightness; Stop at
   // creases ends a line at a hard edge (the Smoothing angle). The seed picks
   // the pattern; New seed each generate re-rolls it (rerollSeeds).
+  // Trace in: Screen spaces the lines evenly on paper; Surface traces them on
+  // the object, evenly spaced there, so they bunch up on paper where it turns
+  // away, and run on behind whatever hides them (docs/shading-types-plan.md
+  // §11). The ground shadow is a straight hatch in either mode.
   flow: { kind:'fill', name:'Flow', geometry:'paths', host:'fillRows', pen:'p5', settings:[
     TONE_SETTING,
+    { key:'traceIn',    label:'Trace in', kind:'select', def:'screen',
+      options:[{ value:'screen', label:'Screen' }, { value:'surface', label:'Surface' }] },
     { key:'field',      label:'Field', kind:'select', def:'light', options:FIELD_OPTIONS },
     { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS,
       showIf:{ key:'field', values:['axis'] } },

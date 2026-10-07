@@ -10,7 +10,7 @@ import { M, buildMesh, computeCornerNormals } from './mesh.js';
 import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternSegsFromTest, mergeRingPieces, flipBufferRowsY, sampleShading, packPaths, walkCircleSplit, makeRingPiece } from './geom-utils.js';
 import { MIN_SEG, pairJunctionArms, dedupCollinear, subtractCovered, dedupCrossRunCoincident } from './dedup.js';
 import { isolineChains, assembleChain } from './isolines.js';
-import { traceStreamlines } from './streamlines.js';
+import { traceStreamlines, traceSurfaceStreamlines, simplifyPolyline } from './streamlines.js';
 import { poissonDots } from './poisson.js';
 import { halftoneDots } from './halftone.js';
 import { scribbleTour, strokePolyline } from './scribble.js';
@@ -201,7 +201,7 @@ function generate(cam, S, shadingBuffer){
   // fillPasses in js/panel-controls.js): hatch {id, type, tone, angleDeg,
   // minS, maxS, thr}, circles {id, type, tone, minS, maxS, thr, centerX,
   // centerY}, isolines {id, type, tone, axis, offset, minS, maxS, thr}, flow
-  // {id, type, tone, field, axis, angleDeg, minS, maxS, thr, gamma,
+  // {id, type, tone, traceIn, field, axis, angleDeg, minS, maxS, thr, gamma,
   // minLength, creaseStop, seed, seedRandom}, stipple {id, type, tone, minS,
   // maxS, thr, gamma, shape, radius, length, strokeDir, field, axis,
   // angleDeg, creaseStop, seed, seedRandom}, halftone {id, type, tone, pitch,
@@ -2547,6 +2547,47 @@ function generate(cam, S, shadingBuffer){
   // nothing is shaded to invert, and inverting would fill the whole model.
   const invertMesh = !!S.invertShadows &&
     (!!(S.hatch && S.hatch.softShadowsOn) || !!(S.shadow && S.shadow.on));
+  /* What of segment A→B ([x, y, iz] each), lying inside face f, is seen and
+     kept: the parameter intervals [u0, u1, …] over [0, 1]. occlude() skips
+     f itself; split(u), when given, keeps only where it holds (refined as
+     Hatch refines its splits). Shared by the fill types whose lines cross
+     the mesh face by face: the Isolines (7.5) and Flow traced on the
+     surface (7.6). */
+  const visibleOnFace = (f, A, B, split) => {
+    const x0=A[0], y0=A[1], x1=B[0], y1=B[1];
+    const len = Math.hypot(x1-x0, y1-y0);
+    if (len < 1e-9) return [0, 1];                   // through a vertex: pass straight through
+    const hid = occlude(x0, y0, A[2], x1, y1, B[2], f, -2);
+    const kept = [];
+    let u = 0;
+    const visible = (ua, ub) => {
+      if (!split){ kept.push(ua, ub); return; }
+      for (const [on, pa, pb] of refineSplits(ua, ub, len, split)) if (on) kept.push(pa, pb);
+    };
+    for (let hi=0; hi<hid.length; hi+=2){
+      if (hid[hi] > u) visible(u, hid[hi]);
+      u = hid[hi+1];
+    }
+    if (u < 1) visible(u, 1);
+    // Bridge sub-pixel gaps (denoise slivers, refinement seams) the way
+    // Hatch merges its per-carrier intervals: under half a MIN_SEG.
+    const gapU = (MIN_SEG*0.5) / len, out = [];
+    for (let q=0; q<kept.length; q+=2){
+      if (out.length && kept[q] - out[out.length-1] <= gapU) out[out.length-1] = Math.max(out[out.length-1], kept[q+1]);
+      else out.push(kept[q], kept[q+1]);
+    }
+    // ...and across a joint: the neighbouring face touches the segment
+    // exactly at its end, which can leave a hidden sliver there, so an
+    // interval stopping within a quarter MIN_SEG of an end is taken to
+    // reach it — two such ends at one joint bridge at most the half
+    // MIN_SEG Hatch bridges across its faces.
+    if (out.length){
+      const endU = (MIN_SEG*0.25) / len;
+      if (out[0] <= endU) out[0] = 0;
+      if (out[out.length-1] >= 1 - endU) out[out.length-1] = 1;
+    }
+    return out;
+  };
   const isolinesPasses = fillPasses.filter(p => p.type === 'isolines');
   if (isolinesPasses.length){
     const faceOK = new Uint8Array(nt);
@@ -2615,36 +2656,7 @@ function generate(cam, S, shadingBuffer){
             else if (!invertMesh) return [];           // nothing on it can be in shadow
           }
         }
-        const hid = occlude(x0, y0, A[2], x1, y1, B[2], f, -2);
-        const kept = [];
-        let u = 0;
-        const visible = (ua, ub) => {
-          if (!split){ kept.push(ua, ub); return; }
-          for (const [on, pa, pb] of refineSplits(ua, ub, len, split)) if (on) kept.push(pa, pb);
-        };
-        for (let hi=0; hi<hid.length; hi+=2){
-          if (hid[hi] > u) visible(u, hid[hi]);
-          u = hid[hi+1];
-        }
-        if (u < 1) visible(u, 1);
-        // Bridge sub-pixel gaps (denoise slivers, refinement seams) the way
-        // Hatch merges its per-carrier intervals: under half a MIN_SEG.
-        const gapU = (MIN_SEG*0.5) / len, out = [];
-        for (let q=0; q<kept.length; q+=2){
-          if (out.length && kept[q] - out[out.length-1] <= gapU) out[out.length-1] = Math.max(out[out.length-1], kept[q+1]);
-          else out.push(kept[q], kept[q+1]);
-        }
-        // ...and across a joint: the neighbouring face touches the segment
-        // exactly at its end, which can leave a hidden sliver there, so an
-        // interval stopping within a quarter MIN_SEG of an end is taken to
-        // reach it — two such ends at one joint bridge at most the half
-        // MIN_SEG Hatch bridges across its faces.
-        if (out.length){
-          const endU = (MIN_SEG*0.25) / len;
-          if (out[0] <= endU) out[0] = 0;
-          if (out[out.length-1] >= 1 - endU) out[out.length-1] = 1;
-        }
-        return out;
+        return visibleOnFace(f, A, B, split);
       };
       const polys = [];
       for (const ch of chains){
@@ -2695,7 +2707,7 @@ function generate(cam, S, shadingBuffer){
        (a CAD face square to the axis, or seen head-on). The 3D direction
        reaches the screen by projecting the point ± a small step along it. */
   const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
-  let samplerFor = null, joinsFor = null, surfaceAt = null;
+  let samplerFor = null, joinsFor = null, surfaceAt = null, hardBetween = null;
   if (sampledPasses.length){
     const dirEps = M.radius * 1e-3;
     const groundOn = !!(groundProbe && sharedShadowMap.kept);
@@ -2766,14 +2778,15 @@ function generate(cam, S, shadingBuffer){
        almost always lie in one face or two adjacent ones; a longer path is
        walked in such steps (Flow's tracer, Stipple's marks). */
     const hardCos = Math.cos((Number.isFinite(M.hardEdgeDeg) ? M.hardEdgeDeg : 30) * Math.PI / 180);
+    // Whether faces f and g meet at a hard edge: their normals at least the
+    // Smoothing angle apart. Also Flow traced on the surface's (7.6), which
+    // crosses edges itself.
+    hardBetween = (f, g) => fn[f*3]*fn[g*3] + fn[f*3+1]*fn[g*3+1] + fn[f*3+2]*fn[g*3+2] <= hardCos;
     joinsFor = creaseStop => (P, Q) => {
       if (P.ground !== Q.ground) return false;
       if (P.ground || P.f === Q.f) return true;
       if (COMP[P.f] !== COMP[Q.f]) return false;
-      if (creaseStop){
-        const i=P.f*3, j=Q.f*3;
-        if (fn[i]*fn[j] + fn[i+1]*fn[j+1] + fn[i+2]*fn[j+2] <= hardCos) return false;
-      }
+      if (creaseStop && hardBetween(P.f, Q.f)) return false;
       const pp = facePlane(P.f), pq = facePlane(Q.f);
       if (!pp || !pq) return false;
       const izP = pp[0]*Q.px + pp[1]*Q.py + pp[2], izQ = pq[0]*Q.px + pq[1]*Q.py + pq[2];
@@ -2850,10 +2863,24 @@ function generate(cam, S, shadingBuffer){
       // The Axis and Camera fields fall back to the light where they are
       // undefined (a face square to the axis, or facing the camera head-on).
       const camera = pass.field === 'camera';
-      const dirAt = (w, n, corners, wts) => {
+      const dir3At = (w, n, corners, wts) => {
         const g = axis || (camera ? toCamera(w) : null);
-        const d = (g && strokeDir(n, g, corners, wts)) || strokeDir(n, light, corners, wts);
+        return (g && strokeDir(n, g, corners, wts)) || strokeDir(n, light, corners, wts);
+      };
+      const dirAt = (w, n, corners, wts) => {
+        const d = dir3At(w, n, corners, wts);
         return d ? screenDir(w, d) : null;
+      };
+      // The field's 3D direction at world point w on face f, whose corner
+      // weights there are wts: over the normal interpolated from the corners.
+      const faceDir3 = (f, w, wts) => {
+        const o = f*9;
+        const corners = [[cnR[o], cnR[o+1], cnR[o+2]], [cnR[o+3], cnR[o+4], cnR[o+5]], [cnR[o+6], cnR[o+7], cnR[o+8]]];
+        const nx = wts[0]*corners[0][0] + wts[1]*corners[1][0] + wts[2]*corners[2][0];
+        const ny = wts[0]*corners[0][1] + wts[1]*corners[1][1] + wts[2]*corners[2][1];
+        const nz = wts[0]*corners[0][2] + wts[1]*corners[1][2] + wts[2]*corners[2][2];
+        const nl = Math.hypot(nx, ny, nz);
+        return nl > 1e-12 ? dir3At(w, [nx/nl, ny/nl, nz/nl], corners, wts) : null;
       };
       /* Past the horizon (skyFill) there is no ground point to read the field
          at, so the ground's direction is carried on through its vanishing
@@ -2894,15 +2921,8 @@ function generate(cam, S, shadingBuffer){
           else rho = meshRho(!smoothH && modelShadowed(hit) ? 0 : hit.t);
           w = [hit.x, hit.y, hit.z];
           const wts = wantDir && rho > 0 ? faceWeights(f, px, py) : null;   // no ink: the direction isn't needed
-          if (wts){
-            const o = f*9;
-            const corners = [[cnR[o], cnR[o+1], cnR[o+2]], [cnR[o+3], cnR[o+4], cnR[o+5]], [cnR[o+6], cnR[o+7], cnR[o+8]]];
-            const nx = wts[0]*corners[0][0] + wts[1]*corners[1][0] + wts[2]*corners[2][0];
-            const ny = wts[0]*corners[0][1] + wts[1]*corners[1][1] + wts[2]*corners[2][1];
-            const nz = wts[0]*corners[0][2] + wts[1]*corners[1][2] + wts[2]*corners[2][2];
-            const nl = Math.hypot(nx, ny, nz);
-            if (nl > 1e-12) d = dirAt(w, [nx/nl, ny/nl, nz/nl], corners, wts);
-          }
+          const d3 = wts ? faceDir3(f, w, wts) : null;
+          if (d3) d = screenDir(w, d3);
         } else {
           if (!onGround) return null;
           w = groundProbe(px, py);
@@ -2922,6 +2942,25 @@ function generate(cam, S, shadingBuffer){
         return { rho, dx: d ? d[0] : null, dy: d ? d[1] : 0, ground, f: hit ? hit.f : -1, px, py };
       };
       probe.groundDir = w => dirAt(w, GROUND_N, GROUND_CORNERS, GROUND_W);
+      /* The same tone and field at a world point of the model, for Flow
+         traced on the surface (7.6, plan §11): P on face f, wts its corner
+         weights there. Whether anything hides P is not asked — the hidden
+         parts go afterwards. In Smooth shading the tone is the buffer's at
+         P's screen point, which for a hidden P is its occluder's: those
+         parts are removed anyway. → null where there is no ink, else
+         { rho, d } with d the field's 3D unit direction, or null where it is
+         undefined. Needs { dir: true }. */
+      probe.at = (f, P, wts) => {
+        let rho;
+        if (uniform) rho = 1;
+        else if (smoothH){
+          if (!shadingBuf) return null;   // no buffer — warned once, at the top of generate()
+          const q = projectWorld(P[0], P[1], P[2]);
+          rho = meshRho(Math.max(0, sampleShading(shadingBuf.pixels, shadingBuf.w, shadingBuf.h, q[0], q[1]).brightness));
+        } else rho = meshRho(castSm && castSm.kept && castSm.test(P[0], P[1], P[2], f) ? 0 : bright[f]);
+        if (!(rho > 0)) return null;
+        return { rho, d: faceDir3(f, P, wts) };
+      };
       return probe;
     };
   }
@@ -2960,15 +2999,26 @@ function generate(cam, S, shadingBuffer){
      joins, whether two probes lie on one surface patch. Every traced point
      is on the visible surface by construction, so hidden lines need no
      removal pass.
-     The ground (Ground shadow on) is not traced: it is a plain straight
-     hatch at Min spacing — the ground has no tone — clipped to the ground
-     shadow exactly as Hatch's is (groundLines, 6.96), Invert shadows and
-     Horizon included. Its lines run along the field's ground direction as
-     seen at the point below the model (probe.groundDir) and through that
-     point. Traced, they would all follow one 3D direction and so converge on
-     its vanishing point, and an evenly spaced tracer keeps such a fan apart
-     only by ending lines: ragged gaps and density jumps (the user's choice,
-     2026-10-07, plan §11). */
+     Trace in: Surface (plan §11) traces on the mesh instead, with
+     traceSurfaceStreamlines, through the probe's `at` (the same tone and
+     field at a world point). Lines cross face edges themselves: into front
+     faces only (a back face is the outline), not across a hard crease with
+     Stop at creases. Separation is Min spacing at each point's own depth,
+     so lines are even on the object and bunch up on paper where it turns
+     away — no cut-off where they crowd at the outline, as with the
+     Isolines (the user's choice, 2026-10-04) — and seeds are taken only
+     where a surface is seen. The hidden parts are then removed segment by
+     segment, each within one face, as the Isolines' are (visibleOnFace);
+     Min length then counts what is left on paper.
+     The ground (Ground shadow on) is not traced, in either mode: it is a
+     plain straight hatch at Min spacing — the ground has no tone — clipped
+     to the ground shadow exactly as Hatch's is (groundLines, 6.96), Invert
+     shadows and Horizon included. Its lines run along the field's ground
+     direction as seen at the point below the model (probe.groundDir) and
+     through that point. Traced, they would all follow one 3D direction and
+     so converge on its vanishing point, and an evenly spaced tracer keeps
+     such a fan apart only by ending lines: ragged gaps and density jumps
+     (the user's choice, 2026-10-07, plan §11). */
   const flowPasses = fillPasses.filter(p => p.type === 'flow');
   if (flowPasses.length){
     const FLOW_D_TEST = 0.5;           // Jobard–Lefer's d_test: a line stops at half its separation from another
@@ -3019,10 +3069,71 @@ function generate(cam, S, shadingBuffer){
       }
       return false;
     };
+    // Trace in: Surface — the model's lines traced on the mesh (above), their
+    // hidden parts then removed. → { polys, capped }, as traceStreamlines.
+    const flowOnSurface = (pass, minS, maxS, probe) => {
+      const creaseStop = pass.creaseStop !== false;
+      const traceable = f => !!front[f] && !!ok[tri[f*3]] && !!ok[tri[f*3+1]] && !!ok[tri[f*3+2]];
+      const viewZ = Q => V[2]*Q[0] + V[6]*Q[1] + V[10]*Q[2] + V[14];
+      const orthoScale = Math.abs(P[0]) * 0.5 * W;
+      const { x0, y0, x1, y1 } = groundPageBounds;
+      const { lines, capped } = traceSurfaceStreamlines({
+        tri, pos, faceNbr: M.faceNbr, x0, y0, x1, y1,
+        minSep: minS, step: Math.min(2, Math.max(0.5, minS/4)), dTest: FLOW_D_TEST,
+        cell: Math.max(minS, maxS/4), cap: HATCH_CAP * 4,   // traced points, the hidden ones among them
+        rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1),
+        sample: probe.at,
+        canEnter: (f, g) => traceable(g) && !(creaseStop && hardBetween(f, g)),
+        scale: Q => ortho ? orthoScale : orthoScale / Math.max(1e-9, -viewZ(Q)),
+        project: Q => projectWorld(Q[0], Q[1], Q[2]),
+        // Visible: the face seen there is its own, or one at its depth.
+        seen: (f, Q) => {
+          const q = projectWorld(Q[0], Q[1], Q[2]);
+          const hit = pickVisibleFace(q[0], q[1]);
+          if (!hit) return false;
+          if (hit.f === f) return true;
+          const h = projectWorld(hit.x, hit.y, hit.z);
+          return Math.abs(h[2] - q[2]) <= 1e-3 * Math.abs(q[2]);
+        },
+        // A point within r of Q lands within k·r·(1 + ρ) / (z − r) of Q's page
+        // point in perspective, z Q's distance along the view axis, ρ how far
+        // off that axis Q is (|x, y| / z, view space), k the screen scale;
+        // k·r in orthographic. A bit of slack on top.
+        reach: (Q, r) => {
+          if (ortho) return orthoScale * r * 1.01 + 0.01;
+          const z = -viewZ(Q);
+          if (z <= r * 1.01) return Infinity;
+          const vx = V[0]*Q[0] + V[4]*Q[1] + V[8]*Q[2] + V[12], vy = V[1]*Q[0] + V[5]*Q[1] + V[9]*Q[2] + V[13];
+          return orthoScale * r * (1 + Math.hypot(vx, vy) / z) / (z - r) * 1.01 + 0.01;
+        },
+        inDomain: Q => {
+          if (viewZ(Q) >= nearZ) return false;
+          const q = projectWorld(Q[0], Q[1], Q[2]);
+          return q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1;
+        },
+        seedAt: (px, py) => {
+          const hit = pickVisibleFace(px, py);
+          return hit && traceable(hit.f) ? { f: hit.f, P: [hit.x, hit.y, hit.z] } : null;
+        } });
+      const minLength = Math.max(MIN_SEG, pass.minLength || 0), polys = [];
+      for (const L of lines){
+        const pts = L.closed ? L.pts.concat([L.pts[0]]) : L.pts;
+        const Q = pts.map(p => projectWorld(p.P[0], p.P[1], p.P[2]));
+        const keeps = [];
+        for (let i = 0; i + 1 < pts.length; i++){
+          const a = pts[i], b = pts[i+1];
+          // the face both ends lie on (an end on an edge lies on two)
+          keeps.push(visibleOnFace((a.f === b.f || a.f === b.f2) ? a.f : a.f2, Q[i], Q[i+1]));
+        }
+        for (const p of assembleChain(Q, L.closed, keeps, minLength))
+          polys.push({ pts: simplifyPolyline(p.pts, FLOW_SIMPLIFY_PX, p.closed), closed: p.closed });
+      }
+      return { polys, capped };
+    };
     for (const pass of flowPasses){
       const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
       const probe = samplerFor(pass, { dir: true, ground: false });
-      const { polys, capped } = traceStreamlines({
+      const { polys, capped } = pass.traceIn === 'surface' ? flowOnSurface(pass, minS, maxS, probe) : traceStreamlines({
         x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
         minSep: minS, step: Math.min(2, Math.max(0.5, minS/4)), dTest: FLOW_D_TEST,
         minLength: Math.max(0, pass.minLength || 0), cap: HATCH_CAP, cell: Math.max(minS, maxS/4),
