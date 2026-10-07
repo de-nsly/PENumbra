@@ -2175,6 +2175,139 @@ function generate(cam, S, shadingBuffer){
     groundShadowed = w => sharedShadowMap.test(w[0], w[1], w[2], -1);
   }
 
+  /* 6.96 · the ground's fill along straight screen lines — Hatch's ground
+     (8), exact: clipped against the analytic ground shadow (GS, 1.5), not
+     sampled. groundLines(fam) takes a family of parallel lines
+     p = n·cc + d·t (fam: nx, ny the unit normal, dx, dy the unit direction,
+     t0e..t1e the span of t any line is followed over) and returns null
+     without a ground shadow, else:
+       cLo, cHi — the range of cc whose lines can take ground ink: the
+         shadow's screen box, and under Invert shadows the page's too;
+       line(cc, emit) — the line at cc: every stretch of it the ground inks
+         (inside the shadow; under Invert shadows the rest of the page
+         instead, cut at the horizon in perspective while Horizon is on),
+         clamped to t0e..t1e, then occluded by the model. Each goes to
+         emit(u0, u1, hid): its ends in t, and occlude()'s hidden intervals
+         over it as fractions; emit returns true to end the line there (a
+         cap hit). */
+  const groundLines = fam => {
+    if (!GS) return null;
+    const { nx, ny, dx, dy, t0e, t1e } = fam;
+    const inv = !!S.invertShadows;
+    const pb = S.invertPageBounds || { x0:0, x1:W, y0:0, y1:H };
+    const T=GS.tris, tn=GS.tn;
+    // per-triangle extent along the family's normal (quick reject)
+    const tcMin=new Float64Array(tn), tcMax=new Float64Array(tn);
+    for (let i=0;i<tn;i++){
+      const q0=T[i*6]*nx+T[i*6+1]*ny, q1=T[i*6+2]*nx+T[i*6+3]*ny, q2=T[i*6+4]*nx+T[i*6+5]*ny;
+      tcMin[i]=Math.min(q0,q1,q2); tcMax[i]=Math.max(q0,q1,q2);
+    }
+    // the lines covering the shadow region
+    let cLo=1/0, cHi=-1/0;
+    for (const [qx,qy] of [[GS.bx0,GS.by0],[GS.bx1,GS.by0],[GS.bx0,GS.by1],[GS.bx1,GS.by1]]){
+      const cc2=qx*nx+qy*ny;
+      if (cc2<cLo)cLo=cc2; if (cc2>cHi)cHi=cc2;
+    }
+    // Invert shadows: also every line that crosses the visible page, not
+    // just the shadow's own box — those find no shadow triangles and are
+    // inked whole, which is exactly "fill the rest of the page". Only then:
+    // the extra lines cost a per-triangle reject scan for nothing otherwise.
+    if (inv){
+      for (const [qx,qy] of [[pb.x0,pb.y0],[pb.x1,pb.y0],[pb.x0,pb.y1],[pb.x1,pb.y1]]){
+        const cc2=qx*nx+qy*ny;
+        if (cc2<cLo)cLo=cc2; if (cc2>cHi)cHi=cc2;
+      }
+    }
+    const iv=[];
+    const line = (cc, emit) => {
+      // Invert shadows: clip this line down to where it's actually on the
+      // visible page. Deliberately NOT also clipping to any camera-frustum/
+      // horizon notion here — GS.A/B/C is only ever used below as a
+      // comparative depth KEY for occlude()'s mesh-occlusion test, never as
+      // an actual 3D position, so an extrapolated depth past the true
+      // horizon is still a validly-ordered "farther than any real surface"
+      // key: the mesh already occludes the fill wherever it should, and
+      // where nothing occludes it, inking it is exactly this feature's own
+      // spec (fill the whole page except shadow + mesh, at any viewing
+      // angle). Same half-plane (f0,df) idiom as the triangle clip just
+      // below — one axis-aligned page edge per row.
+      let vt0=-1/0, vt1=1/0, cur=0;
+      if (inv){
+        const rows = [[nx*cc-pb.x0,dx],[pb.x1-nx*cc,-dx],[ny*cc-pb.y0,dy],[pb.y1-ny*cc,-dy]];
+        // Horizon (skyFill off): the fill stays on the ground plane. Its
+        // depth key (1/distance, affine in screen space) falls to zero
+        // exactly on the horizon line, so the plane is where it is above
+        // zero — one more half-plane. Perspective only: an orthographic
+        // view has no horizon.
+        if (!skyFill && !ortho) rows.push([GS.A*nx*cc + GS.B*ny*cc + GS.C, GS.A*dx + GS.B*dy]);
+        for (const [f0,df] of rows){
+          if (Math.abs(df) < 1e-12){ if (f0 < 0) return; continue; }
+          const tX=-f0/df;
+          if (df > 0){ if (tX>vt0) vt0=tX; } else { if (tX<vt1) vt1=tX; }
+        }
+        if (vt1-vt0 <= 1e-6) return;                   // nothing of this line is on-page
+        cur = vt0;
+      }
+      iv.length=0;
+      for (let i=0;i<tn;i++){
+        if (cc<tcMin[i] || cc>tcMax[i]) continue;
+        // clip line P(t) = n·cc + d·t against triangle i (absolute t)
+        const o=i*6;
+        const sgn = ((T[o+2]-T[o])*(T[o+5]-T[o+1])-(T[o+3]-T[o+1])*(T[o+4]-T[o])) > 0 ? 1 : -1;
+        let ta=-1/0, tb=1/0, alive=true;
+        for (let e2=0; e2<3; e2++){
+          const px=T[o+e2*2], py=T[o+e2*2+1];
+          const qx=T[o+((e2+1)%3)*2], qy=T[o+((e2+1)%3)*2+1];
+          const ex=qx-px, ey=qy-py;
+          const f0=sgn*(ex*(ny*cc-py)-ey*(nx*cc-px)); // signed dist at t=0
+          const df=sgn*(ex*dy-ey*dx);                 // …and its slope in t
+          if (Math.abs(df) < 1e-12){ if (f0 < 0){ alive=false; break; } continue; }
+          const tX=-f0/df;
+          if (df > 0){ if (tX>ta) ta=tX; } else { if (tX<tb) tb=tX; }
+        }
+        if (alive && tb-ta > 1e-9){ iv.push(ta, tb); }
+      }
+      // A line with no shadow triangle at all: nothing to ink — unless
+      // inverted, where it means the whole on-page span is unshadowed.
+      if (!iv.length && !inv) return;
+      // union the per-triangle intervals (adjacent projected triangles
+      // share edges, so their intervals touch and fuse into one run)
+      const nIv=iv.length/2, ord=[];
+      for (let i=0;i<nIv;i++) ord.push(i);
+      ord.sort((a,b)=>iv[a*2]-iv[b*2]);
+      let stop = false;
+      const flush = (u0,u1) => {
+        u0=Math.max(u0,t0e); u1=Math.min(u1,t1e);
+        if (u1-u0 < 1e-6) return;
+        const x0=nx*cc+dx*u0, y0=ny*cc+dy*u0, x1=nx*cc+dx*u1, y1=ny*cc+dy*u1;
+        const z0=GS.A*x0+GS.B*y0+GS.C, z1=GS.A*x1+GS.B*y1+GS.C;
+        if (emit(u0, u1, occlude(x0,y0,z0,x1,y1,z1, -1, -2))) stop = true;   // the model hides the ground
+      };
+      if (!nIv){ flush(vt0, vt1); return; }      // inverted, no shadow on this line at all — ink the whole on-page span
+      // Invert shadows: ink the GAPS between shadow runs (bounded by this
+      // line's on-page span, vt0/vt1) instead of the runs themselves.
+      // Reusing flush() for both directions is what makes "never overlap
+      // mesh" (its occlude call) hold for the inverted fill too.
+      const invRun = (a, b) => {
+        const s = Math.min(Math.max(a, vt0), vt1);
+        if (s - cur > 1e-6) flush(cur, s);
+        if (b > cur) cur = b;
+      };
+      const outRun = inv ? invRun : flush;
+      let cs=iv[ord[0]*2], ce=iv[ord[0]*2+1];
+      for (let i=1; i<=nIv && !stop; i++){
+        const s2 = i<nIv ? iv[ord[i]*2]   : Infinity;
+        const e2 = i<nIv ? iv[ord[i]*2+1] : 0;
+        if (s2 <= ce+1e-3){ if (e2>ce) ce=e2; }
+        else { outRun(cs,ce); cs=s2; ce=e2; }
+      }
+      // Under Invert shadows this final call's sentinel args (Infinity,0)
+      // make invRun close the LAST gap up to vt1 — see invRun above.
+      if (!stop) outRun(cs,ce);
+    };
+    return { cLo, cHi, line };
+  };
+
   // The fill layers' output cap — user-configurable (see the Fill cap
   // slider, id hatchCap), read by Hatch (8) and Isolines (7.5): higher allows
   // denser fills before they get cut off, at the cost of a slower solve;
@@ -2524,10 +2657,11 @@ function generate(cam, S, shadingBuffer){
   /* 7.55 · the point-sampled fill types' probe (Flow 7.6, Stipple 7.7,
      Halftone 7.8, Scribble 7.9), and the surface-patch test both stop at (joinsFor,
      surfaceAt, and a mark's walk out to it, markReach — below).
-     samplerFor(pass, wantDir, ink) builds probe(px, py) for one pass: what is
-     there — the visible model face or, with Ground shadow on, the ground
-     plane where the model doesn't cover it — with the ink density, and when
-     wantDir, the field's screen direction at that point:
+     samplerFor(pass, { dir, ink }) builds probe(px, py) for one pass: what
+     is there — the visible model face or, with Ground shadow on, the ground
+     plane where the model doesn't cover it — with the ink density (ink:
+     'spacing', the default, or 'coverage' — below), and when dir, the
+     field's screen direction at that point:
        null, or { rho, dx, dy, ground, f, px, py }; dx null where there is
        no direction (undefined, not wanted, or no ink to need one).
      Density (plan §3.3), rho = 1 at Min spacing: brightness t below "Below"
@@ -2657,7 +2791,7 @@ function generate(cam, S, shadingBuffer){
       // ground fill reaches there (skyFill), else nothing.
       return (!w || (w === NO_GROUND && !skyFill)) ? null : { ground: true, f: -1, px, py };
     };
-    samplerFor = (pass, wantDir, ink = 'spacing') => {
+    samplerFor = (pass, { dir: wantDir = false, ink = 'spacing' } = {}) => {
       const cnR = wantDir ? cornerNormals() : null;
       const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
       const thr = castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off
@@ -2829,7 +2963,7 @@ function generate(cam, S, shadingBuffer){
         minSep: minS, step: Math.min(2, Math.max(0.5, minS/4)), dTest: FLOW_D_TEST,
         minLength: Math.max(0, pass.minLength || 0), cap: HATCH_CAP, cell: Math.max(minS, maxS/4),
         simplify: FLOW_SIMPLIFY_PX, rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1),
-        probe: samplerFor(pass, true), joins: joinsFor(pass.creaseStop !== false) });
+        probe: samplerFor(pass, { dir: true }), joins: joinsFor(pass.creaseStop !== false) });
       if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
       if (polys.length) fills[pass.id] = packPaths(polys);
     }
@@ -2864,7 +2998,7 @@ function generate(cam, S, shadingBuffer){
     const rand = seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1);
     const { dots, capped } = poissonDots({
       x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
-      minSep: minS, maxSep: maxS, cap: HATCH_CAP, rand, probe: samplerFor(pass, byField) });
+      minSep: minS, maxSep: maxS, cap: HATCH_CAP, rand, probe: samplerFor(pass, { dir: byField }) });
     if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
     if (!dots.length) continue;
     if (!stroke){
@@ -2927,7 +3061,7 @@ function generate(cam, S, shadingBuffer){
       angle: (Number.isFinite(pass.angleDeg) ? pass.angleDeg : 45) * Math.PI / 180,
       maxDot: Number.isFinite(pass.maxDot) ? Math.min(0.75, Math.max(0.3, pass.maxDot)) : 0.5,
       penW: Math.max(0.05, pass.penW || 0), cap: HATCH_CAP,
-      probe: samplerFor(pass, false, 'coverage') });
+      probe: samplerFor(pass, { ink: 'coverage' }) });
     if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
     if (!dots.length) continue;
     const joins = joinsFor(pass.creaseStop !== false);
@@ -2965,7 +3099,7 @@ function generate(cam, S, shadingBuffer){
     const { dots, capped } = poissonDots({
       x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
       minSep: minS, maxSep: maxS, cap: HATCH_CAP,
-      rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1), probe: samplerFor(pass, false) });
+      rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1), probe: samplerFor(pass) });
     if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
     if (dots.length < 2) continue;
     const spacing = new Float64Array(dots.length);
@@ -3311,115 +3445,21 @@ function generate(cam, S, shadingBuffer){
         }
         if ((f & 1023)===0) post({type:'progress', v: 0.5 + 0.5*(pi+f/nt)/passes.length});
       }
-      /* analytic ground shadow — for each eligible carrier, clip the infinite
-         carrier line against every projected shadow triangle (cheap 3-edge
-         half-plane clip in the carrier parameter), union the resulting 1D
-         intervals, occlude the runs against the model, and store them in the
-         shared lineVis in the same [t0e,t1e]-fraction parameterization the
-         model hatch uses — so ground and model strokes merge into single pen
-         paths downstream. Exact boundaries, no shadow-map tests, no budget. */
-      if (GS){
-        const inv = !!S.invertShadows;
-        const pb = S.invertPageBounds || { x0:0, x1:W, y0:0, y1:H };
-        const T=GS.tris, tn=GS.tn, Lpx2=t1e-t0e;
-        // per-triangle extent along this pass's carrier normal (quick reject)
-        const tcMin=new Float64Array(tn), tcMax=new Float64Array(tn);
-        for (let i=0;i<tn;i++){
-          const q0=T[i*6]*nx+T[i*6+1]*ny, q1=T[i*6+2]*nx+T[i*6+3]*ny, q2=T[i*6+4]*nx+T[i*6+5]*ny;
-          tcMin[i]=Math.min(q0,q1,q2); tcMax[i]=Math.max(q0,q1,q2);
-        }
-        // carrier index range covering the shadow region
-        let cLo=1/0, cHi=-1/0;
-        for (const [qx,qy] of [[GS.bx0,GS.by0],[GS.bx1,GS.by0],[GS.bx0,GS.by1],[GS.bx1,GS.by1]]){
-          const cc2=qx*nx+qy*ny;
-          if (cc2<cLo)cLo=cc2; if (cc2>cHi)cHi=cc2;
-        }
-        // Invert shadows: also walk every carrier that crosses the visible
-        // page, not just ones crossing the shadow's own bbox — those extra
-        // lines find no shadow triangles (iv stays empty) and get fully
-        // hatched below, which is exactly the "fill the rest of the page"
-        // behavior. Gated: the extra k's cost a real per-triangle reject
-        // scan below, wasted work when not inverting since output there is
-        // unaffected either way.
-        if (inv){
-          for (const [qx,qy] of [[pb.x0,pb.y0],[pb.x1,pb.y0],[pb.x0,pb.y1],[pb.x1,pb.y1]]){
-            const cc2=qx*nx+qy*ny;
-            if (cc2<cLo)cLo=cc2; if (cc2>cHi)cHi=cc2;
-          }
-        }
-        const iv=[];
-        let k=Math.ceil((cLo-c0)/minS);
-        const kEnd=Math.floor((cHi-c0)/minS);
+      /* analytic ground shadow (6.96) — every carrier line the ground can ink,
+      at the shadow density, its visible stretches stored in the shared
+      lineVis in the same [t0e,t1e]-fraction parameterization the model
+      hatch uses — so ground and model strokes merge into single pen paths
+      downstream. Exact boundaries, no shadow-map tests, no budget. */
+      const ground = groundLines(fam);
+      if (ground){
+        const Lpx2 = t1e - t0e;
+        let k = Math.ceil((ground.cLo-c0)/minS);
+        const kEnd = Math.floor((ground.cHi-c0)/minS);
         for (; k<=kEnd && !capped; k++){
           if (k % stepShadow) continue;                  // shadow density only
-          const cc=c0+k*minS;
-          // Invert shadows: clip this carrier's infinite line down to where
-          // it's actually on the visible page. Deliberately NOT also
-          // clipping to any camera-frustum/horizon notion here — GS.A/B/C
-          // is only ever used below as a comparative depth KEY for
-          // occlude()'s mesh-occlusion test, never as an actual 3D
-          // position, so an extrapolated depth past the true horizon is
-          // still a validly-ordered "farther than any real surface" key:
-          // the mesh already occludes the fill wherever it should, and
-          // where nothing occludes it, inking it is exactly this feature's
-          // own spec (fill the whole page except shadow + mesh, at any
-          // viewing angle). Same half-plane (f0,df) idiom as the triangle
-          // clip just below — one axis-aligned page edge per row.
-          let vt0=-1/0, vt1=1/0, cur=0;
-          if (inv){
-            const rows = [[nx*cc-pb.x0,dx],[pb.x1-nx*cc,-dx],[ny*cc-pb.y0,dy],[pb.y1-ny*cc,-dy]];
-            // Horizon (skyFill off): the fill stays on the ground plane. Its
-            // depth key (1/distance, affine in screen space) falls to zero
-            // exactly on the horizon line, so the plane is where it is above
-            // zero — one more half-plane. Perspective only: an orthographic
-            // view has no horizon.
-            if (!skyFill && !ortho) rows.push([GS.A*nx*cc + GS.B*ny*cc + GS.C, GS.A*dx + GS.B*dy]);
-            let onPage=true;
-            for (const [f0,df] of rows){
-              if (Math.abs(df) < 1e-12){ if (f0 < 0){ onPage=false; break; } continue; }
-              const tX=-f0/df;
-              if (df > 0){ if (tX>vt0) vt0=tX; } else { if (tX<vt1) vt1=tX; }
-            }
-            if (!onPage || vt1-vt0 <= 1e-6) continue;   // nothing of this carrier is on-page
-            cur = vt0;
-          }
-          iv.length=0;
-          for (let i=0;i<tn;i++){
-            if (cc<tcMin[i] || cc>tcMax[i]) continue;
-            // clip carrier P(t) = n·cc + d·t against triangle i (absolute t)
-            const o=i*6;
-            const sgn = ((T[o+2]-T[o])*(T[o+5]-T[o+1])-(T[o+3]-T[o+1])*(T[o+4]-T[o])) > 0 ? 1 : -1;
-            let ta=-1/0, tb=1/0, alive=true;
-            for (let e2=0; e2<3; e2++){
-              const px=T[o+e2*2], py=T[o+e2*2+1];
-              const qx=T[o+((e2+1)%3)*2], qy=T[o+((e2+1)%3)*2+1];
-              const ex=qx-px, ey=qy-py;
-              const f0=sgn*(ex*(ny*cc-py)-ey*(nx*cc-px)); // signed dist at t=0
-              const df=sgn*(ex*dy-ey*dx);                 // …and its slope in t
-              if (Math.abs(df) < 1e-12){ if (f0 < 0){ alive=false; break; } continue; }
-              const tX=-f0/df;
-              if (df > 0){ if (tX>ta) ta=tX; } else { if (tX<tb) tb=tX; }
-            }
-            if (alive && tb-ta > 1e-9){ iv.push(ta, tb); }
-          }
-          // Under Invert shadows, a line with no shadow triangle at all
-          // means "the whole on-page span is unshadowed" — must NOT skip
-          // (that's handled a few lines down); non-inverted keeps today's
-          // behavior exactly.
-          if (!iv.length && !inv) continue;
-          // union the per-triangle intervals (adjacent projected triangles
-          // share edges, so their intervals touch and fuse into one run)
-          const nIv=iv.length/2, ord=[];
-          for (let i=0;i<nIv;i++) ord.push(i);
-          ord.sort((a,b)=>iv[a*2]-iv[b*2]);
-          let ivs = lineVis.get(k);
-          if (!ivs){ ivs=[]; lineVis.set(k, ivs); }
-          const flush = (u0,u1) => {
-            u0=Math.max(u0,t0e); u1=Math.min(u1,t1e);
-            if (u1-u0 < 1e-6) return;
-            const x0=nx*cc+dx*u0, y0=ny*cc+dy*u0, x1=nx*cc+dx*u1, y1=ny*cc+dy*u1;
-            const z0=GS.A*x0+GS.B*y0+GS.C, z1=GS.A*x1+GS.B*y1+GS.C;
-            const hid=occlude(x0,y0,z0,x1,y1,z1, -1, -2); // model hides ground hatch
+          ground.line(c0+k*minS, (u0, u1, hid) => {
+            let ivs = lineVis.get(k);
+            if (!ivs){ ivs=[]; lineVis.set(k, ivs); }
             const fa=(u0-t0e)/Lpx2, fb=(u1-t0e)/Lpx2;
             let u=0;
             for (let hi=0; hi<hid.length; hi+=2){
@@ -3429,29 +3469,8 @@ function generate(cam, S, shadingBuffer){
             if (u<1) ivs.push(fa+(fb-fa)*u, fb);
             hatchTotal++;
             if (hatchTotal>HATCH_CAP*2) capped=true;
-          };
-          if (!nIv){ flush(vt0, vt1); continue; }   // inverted, no shadow on this line at all — hatch the whole on-page span
-          // Invert shadows: ink the GAPS between shadow runs (bounded by
-          // this line's on-page span, vt0/vt1) instead of the runs
-          // themselves. Reusing flush() unmodified for both directions is
-          // what makes "never overlap mesh" (its occlude call) hold for
-          // inverted ground hatch too, without reimplementing it.
-          const invRun = (a, b) => {
-            const s = Math.min(Math.max(a, vt0), vt1);
-            if (s - cur > 1e-6) flush(cur, s);
-            if (b > cur) cur = b;
-          };
-          const outRun = inv ? invRun : flush;
-          let cs=iv[ord[0]*2], ce=iv[ord[0]*2+1];
-          for (let i=1; i<=nIv && !capped; i++){
-            const s2 = i<nIv ? iv[ord[i]*2]   : Infinity;
-            const e2 = i<nIv ? iv[ord[i]*2+1] : 0;
-            if (s2 <= ce+1e-3){ if (e2>ce) ce=e2; }
-            else { outRun(cs,ce); cs=s2; ce=e2; }
-          }
-          // Under Invert shadows this final call's sentinel args (Infinity,0)
-          // make invRun close the LAST gap up to vt1 — see invRun above.
-          if (!capped) outRun(cs,ce);
+            return capped;
+          });
         }
       }
       // merge per carrier line: touching/overlapping visible intervals join into
