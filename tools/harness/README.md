@@ -33,7 +33,10 @@ the harness's own committed scenes (below), so the goldens never depend on
 node tools/harness/verify-golden.mjs
 ```
 
-Must end with `RESULT: all golden outputs identical` (about a minute). Every
+Must end with `RESULT: all golden outputs identical`. The captures run side by
+side, each fill matrix split into seven processes (`fill-matrix.mjs --part
+i/n`), as many at once as cores and free memory allow — `--jobs N` sets it.
+About nine minutes with three at once (2026-10-07). Every
 layer the app draws is covered, except the two things in the last section:
 
 | scene | sweep (28 views) | combined SVG hash | fill matrix |

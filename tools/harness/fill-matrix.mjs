@@ -32,7 +32,7 @@ const argv = process.argv.slice(2);
 const pen = argv.find(a => !a.startsWith('--'));
 const outAt = argv.indexOf('--out');
 if (!pen || outAt < 0){
-  console.error('usage: node tools/harness/fill-matrix.mjs <scene.pen> [--inject-fills] --out fingerprint.json');
+  console.error('usage: node tools/harness/fill-matrix.mjs <scene.pen> [--inject-fills] [--part i/n] --out fingerprint.json');
   process.exit(1);
 }
 
@@ -79,8 +79,14 @@ const elements = (m, k) => (m.circlePatternSegs && m.circlePatternSegs[k]) ? m.c
   : (m.fills && m.fills[k] && (m.fills[k].circles || m.fills[k].strokes)) ? marksInDots(m.fills[k])
   : (m.groups[k] ? m.groups[k].length/4 : 0);
 
+// --part i/n: only every n-th configuration from the i-th, so verify-golden
+// can solve one matrix in n processes side by side and merge their views.
+const partAt = argv.indexOf('--part');
+const [part, parts] = partAt >= 0 ? argv[partAt+1].split('/').map(Number) : [0, 1];
+const configs = CONFIGS.filter((c, i) => i % parts === part);
+
 const out = { scene: pen, vp: DEFAULT_VIEWPORT, fills: fillIds, views: {} };
-for (const cfg of CONFIGS){
+for (const cfg of configs){
   for (const [id, val] of Object.entries(cfg)) if (id !== 'name') app.setControl(id, val);
   for (const v of views){
     app.setProjMode(v.ortho ? 'ortho' : 'persp');
@@ -107,4 +113,4 @@ for (const cfg of CONFIGS){
   }
 }
 writeFileSync(argv[outAt+1], JSON.stringify(out, null, 1));
-console.log('\n' + CONFIGS.length + ' configs x ' + views.length + ' views x ' + fillIds.length + ' fill layers -> ' + argv[outAt+1]);
+console.log('\n' + configs.length + ' configs x ' + views.length + ' views x ' + fillIds.length + ' fill layers -> ' + argv[outAt+1]);
