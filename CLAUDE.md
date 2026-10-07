@@ -40,7 +40,8 @@ page (`skyFill` in `generate()`). And Phase 4 (§9: the Halftone type, `js/worke
 geometry `arcs`, dots filled with rings one pen width apart, so its solve reads the pen's width —
 `penWidth` on the type), and Phase 5 (§10: the Scribble type, `js/worker/scribble.js`, a
 turn-aware tour through Stipple's points, geometry `paths`). All five planned types are done;
-Phases 6–7 (Flow on the surface, more fields) are optional and not yet asked for.
+Phase 6 (Flow traced on the surface) is in progress, then Phase 7 — the plan's §0 and §11 say
+where it stands.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,

@@ -15,11 +15,12 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-03.** All committed on `new-shading-types`, and `verify-golden` is identical. The user
-has browser-tested everything through Phase 5 (Scribble) and is happy with it: all five planned
-fill types are done. What remains is optional and not yet asked for: **Phase 6, Flow traced on
-the surface (§11)**, and **Phase 7, more fields (§12)**. §14 lists the open questions. Ask the
-user which, if any, comes next.
+**As of 2026-10-07 — mid-Phase 6, paused for a break.** Everything on `new-shading-types` is
+committed and `verify-golden` is identical. The user has browser-tested everything through Phase 5
+(Scribble). The user asked for **Phase 6 (§11)** and then **Phase 7 (§12)**. Phase 6 is in progress;
+**read the §11 note first** — it has the decisions, what is done, and the next steps in order.
+In short: Flow's ground fill becomes a plain straight hatch (both modes), then Trace in: Surface is
+brought over from the local branch `wip/surface-flow` without its ground code.
 
 | | state |
 |---|---|
@@ -31,7 +32,8 @@ user which, if any, comes next.
 | Horizon (§3.3) | **done** — a global toggle: the inverted ground fill stops at the horizon or fills the page |
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
 | Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
-| Phases 6–7 (§11–§12) | not started — Flow on the surface, more fields |
+| Phase 6 (§11) | **in progress** — Flow's ground as a hatch, then Trace in: Surface (see the §11 note) |
+| Phase 7 (§12) | next after Phase 6 — more fields |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
 spec, and how it was verified, with commit hashes. The spec text is kept below each note.
@@ -82,7 +84,7 @@ control id, or renaming one.**
 - **`refineSplits`, `HATCH_CAP`** (the Fill cap) and **`invertMesh`** (Invert's gate on the model,
   the same expression as Hatch's `meshInvertActive`).
 - **§7.55, shared by Flow, Stipple, Halftone and Scribble:**
-  - `samplerFor(pass, wantDir, ink)` builds a pass's probe: `rho` from tone (Gamma, `thr`,
+  - `samplerFor(pass, { dir, ink })` builds a pass's probe: `rho` from tone (Gamma, `thr`,
     `castOnly`, Invert's complement, uniform, the ground, the area past the horizon) plus, when
     wanted, the field's screen direction. `ink` `'spacing'` (the default; Flow, Stipple) is a
     spacing density from `minS`/`maxS` with its floor; `'coverage'` (Halftone) is a dot's share of
@@ -182,8 +184,9 @@ Spec: §9. Before coding:
 
 ### 0.4 How the work has been verified (techniques worth reusing)
 
-- **`node tools/harness/verify-golden.mjs`** after every step. It takes about 5.5 min now, so run it
-  in the background. The fill matrix is about 4 min per scene; the inverted Flow and Stipple
+- **`node tools/harness/verify-golden.mjs`** after every step. Its captures run in parallel
+  (`--jobs N`; about 9 min with three at once, 2026-10-07), so run it in the background, and don't
+  edit the code while it runs — each capture process reads the files when it starts. The fill matrix is about 4 min per scene; the inverted Flow and Stipple
   page fills are the slow solves.
 - **Adding coverage:** `--capture-missing` writes goldens that don't exist yet and never overwrites
   one.
@@ -1422,6 +1425,62 @@ Algorithm:
 
 ## 11. Phase 6 — Flow, traced on the surface
 
+**IN PROGRESS (2026-10-07).** Decided with the user, after an interactive prototype (analytic
+spheres) and renders from the real worker:
+1. **A `traceIn` select on Flow**, "Trace in": Screen (the default) / Surface.
+2. **Spacing measured at each point's own depth**: even on the object, bunching on paper only where
+   the surface turns away.
+3. **No cut-off where lines crowd at the outline** (it also broke lines into dashes), matching the
+   Isolines decision.
+4. **Flow's ground becomes a plain straight hatch, in both modes** (user, 2026-10-07). Traced, the
+   ground's lines all follow one 3D direction and so converge on one vanishing point. An evenly
+   spaced tracer can keep a fan apart only by ending lines, which gives ragged gaps, density jumps
+   and missing lines. The user's screenshots showed this in screen and surface mode alike. Four
+   ways of tracing it on the plane were rendered and rejected:
+   - even on the plane: a solid band at the horizon, fill cap hit;
+   - with a paper floor: anisotropic, and slow;
+   - stopping at the floor: from a low camera the whole ground disappeared;
+   - surface model with a screen ground: the fan problem remains.
+
+**Done:**
+- `e1897b6` (output-neutral): Hatch's exact ground fill lifted into **`groundLines(fam)`**
+  (`generate()` §6.96), for Flow to reuse; `samplerFor(pass, { dir, ink })` takes options.
+- `fb896ff`: `verify-golden` runs its captures in parallel (about 9 minutes, from about 20).
+- `1aba85e` on the local branch **`wip/surface-flow`** (made from `3024afc`; **not for merging**):
+  the whole surface tracer as it stood, ground experiments included. The commit message lists
+  what to drop.
+
+**Next, in order** (the user asked: reuse existing code as far as possible, and leave no traces
+of removed code):
+1. **Flow's ground hatch** (both modes):
+   - In `samplerFor`, add an option `ground` (default true). Flow's tracer uses
+     `{ dir: true, ground: false }`, so the tracer never draws the ground.
+   - Draw the ground with `groundLines`: lines at Min spacing (the ground has no tone), anchored on
+     the point below the model, along the field's ground direction as seen there. For that, add a
+     `probe.groundDir(w)` = `dirAt(w, GROUND_N, …)`, and keep the ground's height in GS (`GS.gy`).
+     Merge sub-MIN_SEG gaps as Hatch does. No Min length on the ground, as Hatch has none.
+   - GS's gate (`gshadow`, §1.5) must open for Flow passes too.
+   - Check whether `groundSampling` still needs `'flow'`: Flow no longer samples the ground.
+   - Expect Flow's goldens `f7`/`f8` to move in the Ground configurations only: the ground lines
+     change, and the model lines no longer feel the ground lines in the separation grid.
+     Re-capture in their own commit, compared entry by entry.
+2. **Bring Trace in: Surface over** from `wip/surface-flow` with **no** ground support:
+   - drop the leaf's `s = −1` walking, `UP`, `spread` and the ground docs;
+   - drop `probe.at`'s ground branch, `groundPlaneY`, `groundFacing`/`eyeW`/`backY`,
+     `FLOW_GROUND_FLOOR`, `FLOW_SURFACE_GROUND`, `visibleOnGround` and the ground seeds;
+   - keep: `traceSurfaceStreamlines` (with `project`/`reach`/`seen`, the direction-aware
+     `stepAt` capped at a quarter separation, `SURF_STEP_STRETCH`), `simplifyPolyline`,
+     `flowOnSurface`, `probe.at` (model only), the `dir3At` split, `hardBetween`, and the
+     `traceIn` schema entry;
+   - surface mode's ground is the step-1 hatch.
+
+   Timings before the ground work: the demo about 2.2 s (0.5 s in screen mode); the main costs
+   are the separation grid, the field and the tone.
+3. Verify (the instrumented spill check, timings on demo, arches and knot), the user's browser
+   test, then fixtures and goldens, then the DONE note.
+
+The spec as written before the work:
+
 This adds a **Trace in: screen / surface** setting to the Flow layer, using the same fields and settings.
 
 - **Tracing.** Points live on the mesh as `(face, barycentric)`. A step follows the field inside the
@@ -1527,8 +1586,9 @@ Open as of 2026-10-02 (question 1, Flow's type key, was settled as `flow` / "Flo
 5. **Stipple output size (flagged to the user, no action asked).** A circle mark is four Béziers,
    about 190 bytes of `d`: a whole inverted A3 page at 0.6 mm is a 28 MB path. Two-Bézier marks
    would roughly halve it, with radial error under 2%.
-6. **`verify-golden` takes about 5.5 min** since the Stipple and Horizon coverage (§0.4). If it
-   becomes a drag, the cheapest cut is coarser spacing on the inverted Flow/Stipple fixture layers,
+6. **`verify-golden`'s length.** It had grown to about 20 min run serially; since `fb896ff` its
+   captures run in parallel, about 9 min (§0.4). If it becomes a drag again, the cheapest cut is
+   coarser spacing on the inverted Flow/Stipple fixture layers,
    which would need a deliberate golden re-capture.
 
 Resolved 2026-09-30: `arches.pen` is back in `pen_files/`; the Halftone grid is anchored at
