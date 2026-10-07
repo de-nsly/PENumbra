@@ -15,12 +15,12 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-07 — mid-Phase 6, paused for a break.** Everything on `new-shading-types` is
-committed and `verify-golden` is identical. The user has browser-tested everything through Phase 5
-(Scribble). The user asked for **Phase 6 (§11)** and then **Phase 7 (§12)**. Phase 6 is in progress;
-**read the §11 note first** — it has the decisions, what is done, and the next steps in order.
-In short: Flow's ground fill becomes a plain straight hatch (both modes), then Trace in: Surface is
-brought over from the local branch `wip/surface-flow` without its ground code.
+**As of 2026-10-07 — mid-Phase 6, waiting for the user's browser test.** Everything on
+`new-shading-types` is committed and `verify-golden` is identical. The user has browser-tested
+everything through Phase 5 (Scribble). The user asked for **Phase 6 (§11)** and then **Phase 7
+(§12)**. Phase 6 is in progress; **read the §11 note first** — it has the decisions, what is done,
+and the next steps in order. In short: Flow's ground is now a plain straight hatch (both modes) and
+Trace in: Surface is built; what remains is the browser test, fixtures and goldens, the DONE note.
 
 | | state |
 |---|---|
@@ -32,7 +32,7 @@ brought over from the local branch `wip/surface-flow` without its ground code.
 | Horizon (§3.3) | **done** — a global toggle: the inverted ground fill stops at the horizon or fills the page |
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
 | Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
-| Phase 6 (§11) | **in progress** — Flow's ground as a hatch, then Trace in: Surface (see the §11 note) |
+| Phase 6 (§11) | **in progress** — Flow's ground as a hatch and Trace in: Surface built; browser test, goldens next (§11 note) |
 | Phase 7 (§12) | next after Phase 6 — more fields |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
@@ -1447,37 +1447,39 @@ spheres) and renders from the real worker:
   (`generate()` §6.96), for Flow to reuse; `samplerFor(pass, { dir, ink })` takes options.
 - `fb896ff`: `verify-golden` runs its captures in parallel (about 9 minutes, from about 20).
 - `1aba85e` on the local branch **`wip/surface-flow`** (made from `3024afc`; **not for merging**):
-  the whole surface tracer as it stood, ground experiments included. The commit message lists
-  what to drop.
+  the whole surface tracer as it stood, ground experiments included. Now fully brought over (step
+  2), so the branch can be deleted once the user agrees.
+- **Step 1, `2344721` + goldens `a42c646`: Flow's ground hatch**, both modes.
+  - `samplerFor` takes `{ ground }` (default true); Flow's tracer passes false.
+  - `flowGround` (§7.6) draws the ground through `groundLines`: lines at Min spacing along
+    `probe.groundDir` at the point below the model (`M.center` at `GS.gy`, GS's own reference
+    point, so in front of the camera whenever GS exists), sub-MIN_SEG gaps bridged as Hatch's.
+  - GS's gate opens for Flow; Flow left `groundSampling`.
+  - Where the field has no ground direction (the Light field with the light straight overhead)
+    there are no ground lines, as before.
+  - The goldens moved only for `f7`/`f8`/`_all` in the four Ground configurations, compared entry
+    by entry. The big drop at `all+invert|axis+Z` is the ground plane edge-on to that level view:
+    GS gives up there, and Hatch draws no ground in it either.
+- **Step 2, `7eae5e5`: Trace in: Surface**, with no ground code (none of the WIP's ground
+  walking, plane tracing, floor or ground seeds came over).
+  - Leaf: `traceSurfaceStreamlines` (points `{ P, f, f2 }`; `seedAt` returns `{ f, P }`),
+    `simplifyPolyline` (the old `simplify`, exported).
+  - `generate()`: `flowOnSurface` (§7.6); `probe.at`, model only; `dir3At` and `faceDir3`, which
+    the probe now uses too; `hardBetween`, which `joinsFor` now calls; and `visibleOnFace`, Isolines'
+    per-segment occlusion hoisted to just before §7.5 and shared with surface Flow.
+  - `verify-golden` identical. The instrumented spill check (every posted surface line sampled
+    each 0.25 px; `pickVisibleFace` within 0.3 px) found no ink off the model on demo, arches and
+    knot at four views.
+  - Timings (Flat shading, ground off), screen → surface: the demo's two layers 0.7–1.4 s →
+    4.1–8.6 s; arches' two 0.2 s → 0.7–1.2 s; knot's one 0.25–0.4 s → 1.0–1.7 s.
 
-**Next, in order** (the user asked: reuse existing code as far as possible, and leave no traces
-of removed code):
-1. **Flow's ground hatch** (both modes):
-   - In `samplerFor`, add an option `ground` (default true). Flow's tracer uses
-     `{ dir: true, ground: false }`, so the tracer never draws the ground.
-   - Draw the ground with `groundLines`: lines at Min spacing (the ground has no tone), anchored on
-     the point below the model, along the field's ground direction as seen there. For that, add a
-     `probe.groundDir(w)` = `dirAt(w, GROUND_N, …)`, and keep the ground's height in GS (`GS.gy`).
-     Merge sub-MIN_SEG gaps as Hatch does. No Min length on the ground, as Hatch has none.
-   - GS's gate (`gshadow`, §1.5) must open for Flow passes too.
-   - Check whether `groundSampling` still needs `'flow'`: Flow no longer samples the ground.
-   - Expect Flow's goldens `f7`/`f8` to move in the Ground configurations only: the ground lines
-     change, and the model lines no longer feel the ground lines in the separation grid.
-     Re-capture in their own commit, compared entry by entry.
-2. **Bring Trace in: Surface over** from `wip/surface-flow` with **no** ground support:
-   - drop the leaf's `s = −1` walking, `UP`, `spread` and the ground docs;
-   - drop `probe.at`'s ground branch, `groundPlaneY`, `groundFacing`/`eyeW`/`backY`,
-     `FLOW_GROUND_FLOOR`, `FLOW_SURFACE_GROUND`, `visibleOnGround` and the ground seeds;
-   - keep: `traceSurfaceStreamlines` (with `project`/`reach`/`seen`, the direction-aware
-     `stepAt` capped at a quarter separation, `SURF_STEP_STRETCH`), `simplifyPolyline`,
-     `flowOnSurface`, `probe.at` (model only), the `dir3At` split, `hardBetween`, and the
-     `traceIn` schema entry;
-   - surface mode's ground is the step-1 hatch.
-
-   Timings before the ground work: the demo about 2.2 s (0.5 s in screen mode); the main costs
-   are the separation grid, the field and the tone.
-3. Verify (the instrumented spill check, timings on demo, arches and knot), the user's browser
-   test, then fixtures and goldens, then the DONE note.
+**Next, in order:**
+1. The user's browser test (checklist in the session's last message: Trace in toggling, Stop at
+   creases, the fields, Smooth shading, the ground hatch with Invert/Horizon in both modes, a
+   `.pen` round trip, an old `.pen` loading as Screen).
+2. Fixture layers (`f15`, `f16`: surface Flow, e.g. lighting + the light field and uniform + the
+   camera field) and goldens with `--capture-missing`, in their own commit.
+3. The DONE note here, §0's table, CLAUDE.md.
 
 The spec as written before the work:
 
