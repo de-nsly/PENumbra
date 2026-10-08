@@ -15,7 +15,7 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-08 — Phase 6 done; Phase 7 partly done.** Everything on `new-shading-types` is
+**As of 2026-10-08 — Phase 6 done; Phase 7 in progress (the §12 note: Curvature built, Noise next).** Everything on `new-shading-types` is
 committed and `verify-golden` is identical. The user has browser-tested everything through Phase 6
 (Flow traced on the surface, Flow's ground as a straight hatch). Of **Phase 7 (§12)** the user asked
 for only the Isolines' light and camera directions so far, then for the Isolines to hatch the
@@ -33,7 +33,7 @@ likes a proposal shown first, and names keys).
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
 | Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
 | Phase 6 (§11) | **done** — Flow's **Trace in: Surface** (`traceIn`), and Flow's ground as a straight hatch in both modes |
-| Phase 7 (§12) | **partly done** — the Isolines' Direction (Light / Camera) and ground hatch; the rest not started |
+| Phase 7 (§12) | **in progress** — Isolines' Direction and ground hatch done; **Curvature** type built, browser test next; then **Noise** |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
 spec, and how it was verified, with commit hashes. The spec text is kept below each note.
@@ -1567,9 +1567,37 @@ goldens `f17`/`f18` in `6faab86`:
   hoisted beside it. Only `f5`/`f6`/`f17`/`f18` moved, in the Ground configurations only; every
   Flow layer identical.
 - Browser-tested by the user ("everything seems to work as expected", 2026-10-08). **This part of
-  §12 is DONE.** The rest of the section below (distance from a point, view depth, isophotes;
-  Flow's noise and curvature fields; ink avoidance) is not started: the user picks, and a
-  proposal comes first.
+  §12 is DONE.**
+
+**Field previews and the user's picks (2026-10-08).** Every remaining field was prototyped in a
+scratch copy of the worker and rendered on demo, arches and knot (artifact
+`St5yUBHSnHC4SSwXNZaCvc`). The user's decisions:
+- **All remaining Isolines fields are skipped** (isophotes, distance from a point, view depth).
+- **Curvature becomes its own fill type**, key `curvature`, "Curvature" — not a Flow field — for
+  smooth models (CAD isn't the target). Direction **Across** (rings around a tube, the most convex
+  direction) / **Along**; the "follow the majority" smoothing fixed at 10 passes, no slider.
+- **Noise becomes its own fill type too**, key `noise`, "Noise" (instead of a 4th Flow field),
+  Flow-based, with a Scale in mm; Stipple's stroke field doesn't get it.
+- Ink avoidance: no decision.
+
+**Curvature, built (awaiting the browser test):**
+- `js/worker/curvature.js` (`curvatureField`): per face corner, the Across direction and a
+  confidence. Corners of one vertex that share a corner normal are one node, so nothing is
+  estimated or smoothed across a hard edge (the Smoothing angle). Per face, the second
+  fundamental form fitted to the corner normals' change along its edges (Rusinkiewicz 2004),
+  summed onto its nodes as 3D tensors weighted by a third of the area, averaged twice over the
+  neighbours; the larger SIGNED principal curvature's direction (ordering by size swapped the
+  two on a tube's inner bend — the knot's sharp turns); confidence 2r / (|k1| + |k2| + floor);
+  then the direction smoothed as a line field (conf · d dᵀ, 10 passes) — "follow the majority".
+- `generate()`: `curvatureOf()` caches the field on M with the corner normals and positions it
+  came from (so the Rotate panel and the Smoothing angle are honoured); the sampler's `curvDir`
+  sums the corners' directions as a line field, turned by Angle and a quarter turn for Along,
+  and falls back to the light field under `CURV_MIN_CONF` (0.2). Curvature passes run through
+  Flow's block (both tracers, ground hatch along the light).
+- `layers.js`: `curvature` with Tone, Trace in, Direction, then Flow's settings, now shared
+  constants (`TRACE_IN_SETTING`, `STREAMLINE_SETTINGS`).
+- `verify-golden` identical. No measurable cost for the estimate (knot ~0.6 s per solve).
+- Next: the browser test, fixtures `f19`/`f20` and goldens, then Noise.
 
 - **Isolines:**
   - an axis taken from the light direction or the view direction;

@@ -116,6 +116,22 @@ const LIT_ONLY = { key:'tone', values:['lighting'] };
 const FIELD_OPTIONS = [{ value:'light', label:'Light' }, { value:'camera', label:'Camera' }, { value:'axis', label:'Axis' }];
 const AXIS_OPTIONS = [{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }];
 const CIRCLE_MARK = { key:'shape', values:['circle'] }, STROKE_MARK = { key:'shape', values:['stroke'] };
+// The streamline types' shared settings (Flow, Curvature): where the lines
+// are traced, then everything after the field — its turn, spacing, tone,
+// line ends and seed.
+const TRACE_IN_SETTING = { key:'traceIn', label:'Trace in', kind:'select', def:'screen',
+  options:[{ value:'screen', label:'Screen' }, { value:'surface', label:'Surface' }] };
+const STREAMLINE_SETTINGS = [
+  { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:0,    unit:'°',  decimals:0 },
+  { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.8,  unit:'mm', decimals:1, pass:'minS' },
+  { key:'maxSpacing', label:'Max spacing', min:1,    max:20,  step:0.5,  def:5,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+  { key:'threshold',  label:'Below',       min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
+  { key:'gamma',      label:'Gamma',       min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
+  { key:'minLength',  label:'Min length',  min:0,    max:20,  step:0.5,  def:2,    unit:'mm', decimals:1 },
+  { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
+  { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
+  { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+];
 export const LAYER_TYPES = {
   so: { kind:'edge', name:'Silhouette',            chain:'silhouette', geometry:'paths', host:'edgeRowsSil' },
   iv: { kind:'edge', name:'Silhouette individual', chain:'silhouette', geometry:'paths', host:'edgeRowsSil', listName:'Silhouette ind.' },
@@ -181,20 +197,24 @@ export const LAYER_TYPES = {
   // §11). The ground shadow is a straight hatch in either mode.
   flow: { kind:'fill', name:'Flow', geometry:'paths', host:'fillRows', pen:'p5', settings:[
     TONE_SETTING,
-    { key:'traceIn',    label:'Trace in', kind:'select', def:'screen',
-      options:[{ value:'screen', label:'Screen' }, { value:'surface', label:'Surface' }] },
+    TRACE_IN_SETTING,
     { key:'field',      label:'Field', kind:'select', def:'light', options:FIELD_OPTIONS },
     { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS,
       showIf:{ key:'field', values:['axis'] } },
-    { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:0,    unit:'°',  decimals:0 },
-    { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.8,  unit:'mm', decimals:1, pass:'minS' },
-    { key:'maxSpacing', label:'Max spacing', min:1,    max:20,  step:0.5,  def:5,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
-    { key:'threshold',  label:'Below',       min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
-    { key:'gamma',      label:'Gamma',       min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
-    { key:'minLength',  label:'Min length',  min:0,    max:20,  step:0.5,  def:2,    unit:'mm', decimals:1 },
-    { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
-    { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
-    { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+    ...STREAMLINE_SETTINGS,
+  ]},
+  // Flow along the surface's own curvature (docs/shading-types-plan.md §12;
+  // the worker's curvature.js): Across runs the lines the way the surface
+  // bends most toward its outside — rings around a tube — and Along the
+  // other way, along the tube. Made for smooth models: where there is no
+  // clear direction (flat faces, sphere-like spots) the lines follow the
+  // light, as Flow's Light field does. Everything else is Flow's.
+  curvature: { kind:'fill', name:'Curvature', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    TRACE_IN_SETTING,
+    { key:'direction',  label:'Direction', kind:'select', def:'across',
+      options:[{ value:'across', label:'Across' }, { value:'along', label:'Along' }] },
+    ...STREAMLINE_SETTINGS,
   ]},
   // Dots whose spacing follows tone (docs/shading-types-plan.md §8; the
   // worker's poisson.js). A mark is a small circle or a short stroke, never a

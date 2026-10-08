@@ -11,6 +11,7 @@ import { intersectSegs, buildSegGrid, buildShadowMap, worldOnFace, buildPatternS
 import { MIN_SEG, pairJunctionArms, dedupCollinear, subtractCovered, dedupCrossRunCoincident } from './dedup.js';
 import { isolineChains, assembleChain } from './isolines.js';
 import { traceStreamlines, traceSurfaceStreamlines, simplifyPolyline } from './streamlines.js';
+import { curvatureField } from './curvature.js';
 import { poissonDots } from './poisson.js';
 import { halftoneDots } from './halftone.js';
 import { scribbleTour, strokePolyline } from './scribble.js';
@@ -200,11 +201,13 @@ function generate(cam, S, shadingBuffer){
   // Fill passes — one descriptor per enabled fill layer, in layer order (see
   // fillPasses in js/panel-controls.js): hatch {id, type, tone, angleDeg,
   // minS, maxS, thr}, circles {id, type, tone, minS, maxS, thr, centerX,
-  // centerY}, isolines {id, type, tone, field, axis, offset, minS, maxS, thr}, flow
-  // {id, type, tone, traceIn, field, axis, angleDeg, minS, maxS, thr, gamma,
-  // minLength, creaseStop, seed, seedRandom}, stipple {id, type, tone, minS,
-  // maxS, thr, gamma, shape, radius, length, strokeDir, field, axis,
-  // angleDeg, creaseStop, seed, seedRandom}, halftone {id, type, tone, pitch,
+  // centerY}, isolines {id, type, tone, field, axis, offset, minS, maxS,
+  // thr}, flow {id, type, tone, traceIn, field, axis, angleDeg, minS, maxS,
+  // thr, gamma, minLength, creaseStop, seed, seedRandom}, curvature {as
+  // flow, with direction ('across' | 'along') instead of field and axis},
+  // stipple {id, type, tone, minS, maxS, thr, gamma, shape, radius, length,
+  // strokeDir, field, axis, angleDeg, creaseStop, seed, seedRandom},
+  // halftone {id, type, tone, pitch,
   // angleDeg, maxDot, thr, gamma, creaseStop, centerX, centerY, penW (the
   // pen's width, worker px)}, scribble {id, type, tone, minS, maxS, thr,
   // gamma, maxJump, turn, smooth, creaseStop, seed, seedRandom}. A missing
@@ -291,6 +294,15 @@ function generate(cam, S, shadingBuffer){
     const rc = M._rotCache;
     if (rc.cnSrc !== M.cn){ rc.cn = rotateVectors(M.cn); rc.cnSrc = M.cn; }
     return rc.cn;
+  };
+  /* The Curvature fill type's field (curvature.js), per face corner, in the
+     rotated frame: estimated on first use and cached on M with the corner
+     normals and positions it came from — a new rotation or Smoothing angle
+     hands cornerNormals() a new array, and so brings a new estimate. */
+  const curvatureOf = () => {
+    const cnR = cornerNormals(), c = M._curvCache;
+    if (c && c.cn === cnR && c.pos === pos) return c;
+    return (M._curvCache = { cn: cnR, pos, ...curvatureField({ nv, nt, tri, pos, cn: cnR, radius: M.radius }) });
   };
 
   /* 1 · transform to view space, project to screen. A function because the
@@ -398,7 +410,7 @@ function generate(cam, S, shadingBuffer){
      below the horizon (nothing can land on the plane) or when a projected
      point falls behind the camera's near plane (extreme perspective). */
   let GS = null;
-  gshadow: if (S.ground && S.ground.on && S.hatch && fillPasses.some(p => p.type === 'hatch' || p.type === 'flow' || p.type === 'isolines')){
+  gshadow: if (S.ground && S.ground.on && S.hatch && fillPasses.some(p => p.type === 'hatch' || p.type === 'flow' || p.type === 'curvature' || p.type === 'isolines')){
     const L = S.light;
     if (L[1] <= 1e-6) break gshadow;                     // light at/below horizon
     const bb = M.bbox;
@@ -2319,8 +2331,8 @@ function generate(cam, S, shadingBuffer){
     return l > 1e-9 ? [ex/l, ey/l] : null;
   };
   /* The ground hatch of a fill layer that doesn't fill the ground itself —
-     Flow (7.6) and the Isolines (7.5): groundLines' lines at Min spacing
-     (minS, px — the ground has no tone), along groundDir(w), a layer's own
+     Flow and Curvature (7.6) and the Isolines (7.5): groundLines' lines at
+     Min spacing (minS, px — the ground has no tone), along groundDir(w), a layer's own
      screen direction on the ground at world point w (null: no lines), read
      at the point below the model and kept for every line, and through that
      point. Pushed onto polys as two-point lines; true when it hit the Fill
@@ -2793,8 +2805,11 @@ function generate(cam, S, shadingBuffer){
        is undefined; the Axis and Camera fields fall back to the light there
        (a CAD face square to the axis, or seen head-on). The 3D direction
        reaches the screen by projecting the point ± a small step along it. */
-  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
+  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'curvature' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
   let samplerFor = null, joinsFor = null, surfaceAt = null, hardBetween = null;
+  // The Curvature type's least summed confidence (0..1) that still gives a
+  // direction; below it the light field takes over (plan §12 prototype).
+  const CURV_MIN_CONF = 0.2;
   if (sampledPasses.length){
     const groundOn = !!(groundProbe && sharedShadowMap.kept);
     const GROUND_N = [0, 1, 0];
@@ -2950,6 +2965,30 @@ function generate(cam, S, shadingBuffer){
         const d = dir3At(w, n, corners, wts);
         return d ? screenDir(w, d) : null;
       };
+      /* The Curvature type's direction (plan §12) at a point of face f with
+         corner weights wts and normal n: its corners' Across directions
+         (curvatureOf) summed as a line field — doubled angles, as strokeDir
+         sums — each weighted by its confidence, then turned by Angle, and a
+         further quarter turn for Along. Null where the summed confidence is
+         under CURV_MIN_CONF: no clear curvature (flat faces, sphere-like
+         spots), where the light field takes over. */
+      const curv = pass.type === 'curvature' ? curvatureOf() : null;
+      const turn = ang + (pass.direction === 'along' ? Math.PI/2 : 0), ct = Math.cos(turn), st = Math.sin(turn);
+      const curvDir = (f, wts, n) => {
+        const [e1, e2] = tangentBasis(n);
+        let zr = 0, zi = 0;
+        for (let k=0; k<3; k++){
+          const c = f*3+k, wk = wts[k] * curv.conf[c], o = c*3;
+          const p = curv.dir[o]*e1[0] + curv.dir[o+1]*e1[1] + curv.dir[o+2]*e1[2];
+          const q = curv.dir[o]*e2[0] + curv.dir[o+1]*e2[1] + curv.dir[o+2]*e2[2];
+          zr += wk*(p*p - q*q); zi += wk*2*p*q;
+        }
+        if (Math.hypot(zr, zi) < CURV_MIN_CONF) return null;
+        const phi = Math.atan2(zi, zr) / 2, cp = Math.cos(phi), sp = Math.sin(phi);
+        const u = [cp*e1[0]+sp*e2[0], cp*e1[1]+sp*e2[1], cp*e1[2]+sp*e2[2]];
+        const v = [u[1]*n[2]-u[2]*n[1], u[2]*n[0]-u[0]*n[2], u[0]*n[1]-u[1]*n[0]];   // u × n, as strokeDir turns
+        return [ct*u[0]+st*v[0], ct*u[1]+st*v[1], ct*u[2]+st*v[2]];
+      };
       // The field's 3D direction at world point w on face f, whose corner
       // weights there are wts: over the normal interpolated from the corners.
       const faceDir3 = (f, w, wts) => {
@@ -2959,7 +2998,9 @@ function generate(cam, S, shadingBuffer){
         const ny = wts[0]*corners[0][1] + wts[1]*corners[1][1] + wts[2]*corners[2][1];
         const nz = wts[0]*corners[0][2] + wts[1]*corners[1][2] + wts[2]*corners[2][2];
         const nl = Math.hypot(nx, ny, nz);
-        return nl > 1e-12 ? dir3At(w, [nx/nl, ny/nl, nz/nl], corners, wts) : null;
+        if (!(nl > 1e-12)) return null;
+        const n = [nx/nl, ny/nl, nz/nl];
+        return (curv && curvDir(f, wts, n)) || dir3At(w, n, corners, wts);
       };
       /* Past the horizon (skyFill) there is no ground point to read the field
          at, so the ground's direction is carried on through its vanishing
@@ -3072,8 +3113,9 @@ function generate(cam, S, shadingBuffer){
     return 1;
   };
 
-  /* 7.6 · flow — evenly spaced streamlines along a direction field over the
-     visible surface (docs/shading-types-plan.md §7), traced in screen space
+  /* 7.6 · flow (and curvature) — evenly spaced streamlines along a direction
+     field over the visible surface (docs/shading-types-plan.md §7; the
+     Curvature type's field is the surface's own, §12), traced in screen space
      by streamlines.js with two callbacks from 7.55: the pass's probe, and
      joins, whether two probes lie on one surface patch. Every traced point
      is on the visible surface by construction, so hidden lines need no
@@ -3098,7 +3140,9 @@ function generate(cam, S, shadingBuffer){
      so converge on its vanishing point, and an evenly spaced tracer keeps
      such a fan apart only by ending lines: ragged gaps and density jumps
      (the user's choice, 2026-10-07, plan §11). */
-  const flowPasses = fillPasses.filter(p => p.type === 'flow');
+  // The Curvature type (plan §12) is Flow with its own field (curvDir, 7.55),
+  // traced and grounded the same way.
+  const flowPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'curvature');
   if (flowPasses.length){
     const FLOW_D_TEST = 0.5;           // Jobard–Lefer's d_test: a line stops at half its separation from another
     const FLOW_SIMPLIFY_PX = 0.1;      // how far the posted polyline may stray from the traced one

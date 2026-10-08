@@ -42,7 +42,8 @@ geometry `arcs`, dots filled with rings one pen width apart, so its solve reads 
 turn-aware tour through Stipple's points, geometry `paths`). All five planned types are done,
 and so is Phase 6 (§11: Flow's Trace in: Surface, `traceIn`, and Flow's ground as a straight hatch
 in both modes). Of Phase 7 (§12, more fields), the Isolines' Direction (Light / Camera / Axis) and
-their ground hatch are done; the rest isn't started — the plan's §0 says where it stands.
+their ground hatch are done; the **Curvature** fill type (`js/worker/curvature.js`) is built and a
+**Noise** type is next — the plan's §0 and §12 say where it stands.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
@@ -143,6 +144,8 @@ you're editing first.
    - `streamlines.js` — the Flow fill type's tracers: evenly spaced streamlines (Jobard–Lefer) in
      screen space, driven by a probe and a joins callback `generate()` builds (§7.6), and on the
      mesh for Trace in: Surface (`traceSurfaceStreamlines`). Flow's ground is a straight hatch.
+   - `curvature.js` — the Curvature fill type's field: principal curvature directions per face
+     corner (never across a hard edge), smoothed to follow the majority; traced by Flow's code.
    - `poisson.js` — the Stipple fill type's sampler: variable-radius Poisson disk sampling (Bridson),
      driven by the probe `generate()` builds (`samplerFor`, §7.55, shared with Flow).
    - `halftone.js` — the Halftone fill type's grid of dots and the rings that fill each one
