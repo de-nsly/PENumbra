@@ -522,6 +522,46 @@
    "creaseStop": false,
    "seed": 7,
    "seedRandom": false
+  },
+  {
+   "id": "f21",
+   "type": "noise",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "lighting",
+   "traceIn": "screen",
+   "scale": 30,
+   "angleDeg": 0,
+   "minSpacing": 0.8,
+   "maxSpacing": 5,
+   "threshold": 0.92,
+   "gamma": 1,
+   "minLength": 2,
+   "creaseStop": true,
+   "seed": 1,
+   "seedRandom": false
+  },
+  {
+   "id": "f22",
+   "type": "noise",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "uniform",
+   "traceIn": "screen",
+   "scale": 15,
+   "angleDeg": 30,
+   "minSpacing": 1.5,
+   "maxSpacing": 5,
+   "threshold": 0.92,
+   "gamma": 1,
+   "minLength": 2,
+   "creaseStop": false,
+   "seed": 7,
+   "seedRandom": false
   }
  ]
 }

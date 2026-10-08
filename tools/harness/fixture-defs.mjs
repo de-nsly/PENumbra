@@ -24,7 +24,8 @@
      Isolines layers along the other Directions (the light with lighting;
      the camera, uniform, with an offset); then two Curvature layers with
      fixed seeds (Across with lighting; Along, uniform, at an angle, Stop at
-     creases off).
+     creases off); then two Noise layers with fixed seeds (the defaults with
+     lighting; a finer Scale, uniform, at an angle, Stop at creases off).
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),
@@ -85,6 +86,10 @@ export function fixtureFillLayers(){
     // tracer is f15/f16's.
     newFillLayer('curvature', 'f19', { on: true, seed: 1 }),
     newFillLayer('curvature', 'f20', { on: true, tone: 'uniform', direction: 'along', angleDeg: 20, minSpacing: 1.5, creaseStop: false, seed: 7 }),
+    // Noise (plan §12), each with a fixed seed: the defaults with lighting,
+    // and a finer Scale, uniform, turned by an angle, Stop at creases off.
+    newFillLayer('noise',     'f21', { on: true, seed: 1 }),
+    newFillLayer('noise',     'f22', { on: true, tone: 'uniform', scale: 15, angleDeg: 30, minSpacing: 1.5, creaseStop: false, seed: 7 }),
   ];
 }
 export const FIXTURE_FILL_IDS = fixtureFillLayers().map(L => L.id);
