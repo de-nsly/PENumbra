@@ -15,12 +15,11 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-07 — mid-Phase 6, waiting for the user's browser test.** Everything on
-`new-shading-types` is committed and `verify-golden` is identical. The user has browser-tested
-everything through Phase 5 (Scribble). The user asked for **Phase 6 (§11)** and then **Phase 7
-(§12)**. Phase 6 is in progress; **read the §11 note first** — it has the decisions, what is done,
-and the next steps in order. In short: Flow's ground is now a plain straight hatch (both modes) and
-Trace in: Surface is built; what remains is the browser test, fixtures and goldens, the DONE note.
+**As of 2026-10-08 — Phase 6 done; Phase 7 next.** Everything on `new-shading-types` is
+committed and `verify-golden` is identical. The user has browser-tested everything through Phase 6
+(Flow traced on the surface, Flow's ground as a straight hatch). The user asked for **Phase 7
+(§12)** after Phase 6; it has not been started. Read its section and propose before coding (§0.1:
+the user likes a proposal shown first, and names keys).
 
 | | state |
 |---|---|
@@ -32,8 +31,8 @@ Trace in: Surface is built; what remains is the browser test, fixtures and golde
 | Horizon (§3.3) | **done** — a global toggle: the inverted ground fill stops at the horizon or fills the page |
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
 | Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
-| Phase 6 (§11) | **in progress** — Flow's ground as a hatch and Trace in: Surface built; browser test, goldens next (§11 note) |
-| Phase 7 (§12) | next after Phase 6 — more fields |
+| Phase 6 (§11) | **done** — Flow's **Trace in: Surface** (`traceIn`), and Flow's ground as a straight hatch in both modes |
+| Phase 7 (§12) | **next** — more fields |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
 spec, and how it was verified, with commit hashes. The spec text is kept below each note.
@@ -67,6 +66,11 @@ control id, or renaming one.**
 - **Scribble** (2026-10-03, §10 note): a **Turn** slider (0–4, default 1) weighs distance against
   turning; strokes grow from both ends; Smooth is sampled to a polyline in the worker, so the
   layer is plain `paths`; lone points are dropped; no Min length.
+- **Flow's ground is a plain straight hatch**, in both Trace in modes (2026-10-07, §11): traced
+  ground lines converge on a vanishing point and an evenly spaced tracer leaves ragged gaps there.
+  Four ways of tracing the plane were rendered and rejected; don't re-propose tracing it.
+- **Trace in: Surface** spaces lines at each point's own depth and does not cut them off where they
+  crowd at the outline (§11), as with the Isolines.
 - The user prefers to be **shown a proposal** for anything with a visible trade-off before it is
   coded, and to do **all browser tests themselves**. End each step with a short browser checklist.
 
@@ -81,14 +85,25 @@ control id, or renaming one.**
   - `groundShadowed(w)`;
   - `groundPageBounds`, the printable page in worker px;
   - `skyFill`, plus `pickVisibleFace` and `coverPoint`.
+- **§6.96, `groundLines(fam)`**: the ground's exact fill along a family of straight screen lines,
+  clipped to the analytic ground shadow (GS, §1.5, which keeps the plane's height `GS.gy`), Invert
+  and Horizon included — Hatch's ground and Flow's.
 - **`refineSplits`, `HATCH_CAP`** (the Fill cap) and **`invertMesh`** (Invert's gate on the model,
   the same expression as Hatch's `meshInvertActive`).
+- **`visibleOnFace(f, A, B, split)`** (just before §7.5): what of a segment inside face f is seen
+  and kept, sub-MIN_SEG gaps and joint slivers bridged — the Isolines' and surface Flow's.
 - **§7.55, shared by Flow, Stipple, Halftone and Scribble:**
-  - `samplerFor(pass, { dir, ink })` builds a pass's probe: `rho` from tone (Gamma, `thr`,
+  - `samplerFor(pass, { dir, ink, ground })` builds a pass's probe: `rho` from tone (Gamma, `thr`,
     `castOnly`, Invert's complement, uniform, the ground, the area past the horizon) plus, when
     wanted, the field's screen direction. `ink` `'spacing'` (the default; Flow, Stipple) is a
     spacing density from `minS`/`maxS` with its floor; `'coverage'` (Halftone) is a dot's share of
-    its largest area.
+    its largest area. `ground: false` leaves the ground out (Flow).
+  - On the probe: `probe.groundDir(w)`, the field's screen direction on the ground at world point
+    w (Flow's ground hatch), and `probe.at(f, P, wts)`, tone and 3D field direction at a world
+    point of the model (surface Flow). Inside: `dir3At`, `faceDir3` (the field over a face's
+    interpolated corner normals), `dirAt`.
+  - `hardBetween(f, g)`: a hard edge between two faces (the Smoothing angle); `joinsFor` and the
+    surface walk use it.
   - `joinsFor(creaseStop)` → `joins(P, Q)`, the same-surface-patch test: surface, shell, depth
     continuity, hard crease. It is made for points at most about 2 px apart.
   - `surfaceAt(px, py)`, which surface is at a point.
@@ -101,7 +116,8 @@ control id, or renaming one.**
 
 **Worker leaves** (import nothing; everything arrives as arguments):
 - `isolines.js`;
-- `streamlines.js` (the Flow tracer);
+- `streamlines.js` (the Flow tracers: `traceStreamlines` in screen space,
+  `traceSurfaceStreamlines` on the mesh, and `simplifyPolyline`);
 - `poisson.js` (the Stipple sampler);
 - `halftone.js` (the Halftone grid, `dotRings`);
 - `scribble.js` (the Scribble tour, `scribbleTour`, and its spline, `strokePolyline`);
@@ -131,8 +147,8 @@ control id, or renaming one.**
 - `layerPathD` (`svg.mjs`) renders any layer as the app does. It knows `circlePatternSegs`, and
   `fills` paths, dots and arcs pieces.
 - `fill-matrix.mjs`: 7 shadow configurations × 5 views, the element count per type.
-- `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f14` (Isolines, Flow,
-  Stipple, Halftone and Scribble). Next free fixture id: `f15`.
+- `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f16` (Isolines, Flow,
+  Stipple, Halftone, Scribble, and Flow traced on the surface). Next free fixture id: `f17`.
 
 ### 0.3 Phase 4 (Halftone) — done
 
@@ -185,9 +201,13 @@ Spec: §9. Before coding:
 ### 0.4 How the work has been verified (techniques worth reusing)
 
 - **`node tools/harness/verify-golden.mjs`** after every step. Its captures run in parallel
-  (`--jobs N`; about 9 min with three at once, 2026-10-07), so run it in the background, and don't
-  edit the code while it runs — each capture process reads the files when it starts. The fill matrix is about 4 min per scene; the inverted Flow and Stipple
-  page fills are the slow solves.
+  (`--jobs N`; about 13 min with three at once, 2026-10-08), so run it in the background, and
+  don't edit the code while it runs — each capture process reads the files when it starts. The
+  slow solves are the inverted Stipple page fill and Flow traced on the surface.
+- **Adopting new goldens without a second run:** `verify-golden` leaves its captures in
+  `%TEMP%/penumbra-golden-*` (the merged `fills-<scene>.json` among them); after the entry-by-entry
+  comparison those can be copied over the goldens. Its own diff compares only the pairs a golden
+  already has, so new fixture layers show up there as "identical".
 - **Adding coverage:** `--capture-missing` writes goldens that don't exist yet and never overwrites
   one.
 - **After an intended output change:**
@@ -1425,8 +1445,19 @@ Algorithm:
 
 ## 11. Phase 6 — Flow, traced on the surface
 
-**IN PROGRESS (2026-10-07).** Decided with the user, after an interactive prototype (analytic
-spheres) and renders from the real worker:
+**DONE (2026-10-08).** Built in two steps (below), browser-tested by the user ("seems to work
+well"), goldens `f15`/`f16` in `7a4c19b`. How it differs from the spec further down:
+- **The ground is not traced in either mode** (decision 4): it is a straight hatch, so surface mode
+  never walks the ground plane, and nothing of the plane tracing was kept.
+- **Separation is not a 3D grid**: points are filed by their page point and compared by their true
+  3D distance, with `reach(P, r)` bounding the page query (a 3D grid would mostly look up empty
+  cells: the surface is a sheet through them).
+- **Seeds only where a surface is seen** (`seen`), so hidden surface is crossed only by lines
+  passing through it.
+- The spec's "Cost" item held: surface mode is about 4–6× screen mode (timings below).
+
+Decided with the user, after an interactive prototype (analytic spheres) and renders from the
+real worker:
 1. **A `traceIn` select on Flow**, "Trace in": Screen (the default) / Surface.
 2. **Spacing measured at each point's own depth**: even on the object, bunching on paper only where
    the surface turns away.
@@ -1473,13 +1504,15 @@ spheres) and renders from the real worker:
   - Timings (Flat shading, ground off), screen → surface: the demo's two layers 0.7–1.4 s →
     4.1–8.6 s; arches' two 0.2 s → 0.7–1.2 s; knot's one 0.25–0.4 s → 1.0–1.7 s.
 
-**Next, in order:**
-1. The user's browser test (checklist in the session's last message: Trace in toggling, Stop at
-   creases, the fields, Smooth shading, the ground hatch with Invert/Horizon in both modes, a
-   `.pen` round trip, an old `.pen` loading as Screen).
-2. Fixture layers (`f15`, `f16`: surface Flow, e.g. lighting + the light field and uniform + the
-   camera field) and goldens with `--capture-missing`, in their own commit.
-3. The DONE note here, §0's table, CLAUDE.md.
+- **Browser test** (user, 2026-10-08): Trace in toggling, Stop at creases, the fields, Smooth
+  shading, the ground hatch with Invert/Horizon in both modes, a `.pen` round trip, an old `.pen`
+  loading as Screen — all fine.
+- **Goldens, `7a4c19b`:** `f15` (surface, the light field, lighting) and `f16` (surface, the X
+  axis field, uniform, Angle 20°, Stop at creases off — the first fixture on Flow's Axis field).
+  All 595 earlier per-layer entries of each scene identical; `f15` is empty only under Ground
+  only at `axis+Z` (nothing shaded, the ground edge-on). Mutation tests: the surface tracer's seed
+  pitch moved `f15`/`f16` only; `probe.at`'s tone moved `f15` only. `verify-golden` now takes
+  about 13 minutes with three at once.
 
 The spec as written before the work:
 
