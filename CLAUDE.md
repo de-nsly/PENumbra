@@ -35,13 +35,14 @@ Isolines type, `js/worker/isolines.js`, with CAD-letter axes and Invert shadows)
 the Flow type, `js/worker/streamlines.js`, seeded by `js/worker/random.js`, with Light, Camera and
 Axis fields) and Phase 3 (§8: the Stipple type, `js/worker/poisson.js`, geometry `dots`, marks
 clipped at the outline). Also global since then: the **Horizon** toggle (under Invert shadows) — the
-inverted ground fill of Hatch, Circles, Flow and Stipple stops at the horizon instead of filling the
-page (`skyFill` in `generate()`). And Phase 4 (§9: the Halftone type, `js/worker/halftone.js`,
+inverted ground fill of every fill type stops at the horizon instead of filling the page (`skyFill`
+in `generate()`; the Isolines and Flow fill the ground with a straight hatch, `groundHatch`). And Phase 4 (§9: the Halftone type, `js/worker/halftone.js`,
 geometry `arcs`, dots filled with rings one pen width apart, so its solve reads the pen's width —
 `penWidth` on the type), and Phase 5 (§10: the Scribble type, `js/worker/scribble.js`, a
 turn-aware tour through Stipple's points, geometry `paths`). All five planned types are done,
 and so is Phase 6 (§11: Flow's Trace in: Surface, `traceIn`, and Flow's ground as a straight hatch
-in both modes). Phase 7 (§12, more fields) is next — the plan's §0 says where it stands.
+in both modes). Phase 7 (§12, more fields) is in progress: the Isolines' Direction (Light / Camera /
+Axis) and their ground hatch — the plan's §0 says where it stands.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,

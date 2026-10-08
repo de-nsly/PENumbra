@@ -18,8 +18,9 @@ plan's were.
 **As of 2026-10-08 — Phase 6 done; Phase 7 in progress.** Everything on `new-shading-types` is
 committed and `verify-golden` is identical. The user has browser-tested everything through Phase 6
 (Flow traced on the surface, Flow's ground as a straight hatch). Of **Phase 7 (§12)** the user asked
-for only the Isolines' light and camera directions so far; they are built and await the browser
-test — the §12 note says what's next. Propose before coding anything else there (§0.1: the user
+for only the Isolines' light and camera directions so far (built, tested, goldens), then for the
+Isolines to hatch the ground shadow as Flow does (built, awaiting the browser test) — the §12 note
+says what's next. Propose before coding anything else there (§0.1: the user
 likes a proposal shown first, and names keys).
 
 | | state |
@@ -33,7 +34,7 @@ likes a proposal shown first, and names keys).
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
 | Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
 | Phase 6 (§11) | **done** — Flow's **Trace in: Surface** (`traceIn`), and Flow's ground as a straight hatch in both modes |
-| Phase 7 (§12) | **in progress** — Isolines' Direction: Light / Camera built, browser test next |
+| Phase 7 (§12) | **in progress** — Isolines' Direction: Light / Camera done; the Isolines' ground hatch built, browser test next |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
 spec, and how it was verified, with commit hashes. The spec text is kept below each note.
@@ -70,6 +71,8 @@ control id, or renaming one.**
 - **Flow's ground is a plain straight hatch**, in both Trace in modes (2026-10-07, §11): traced
   ground lines converge on a vanishing point and an evenly spaced tracer leaves ragged gaps there.
   Four ways of tracing the plane were rendered and rejected; don't re-propose tracing it.
+  **The Isolines' ground is the same hatch** (2026-10-08, §12), along where the levels would cut
+  the ground.
 - **Trace in: Surface** spaces lines at each point's own depth and does not cut them off where they
   crowd at the outline (§11), as with the Isolines.
 - The user prefers to be **shown a proposal** for anything with a visible trade-off before it is
@@ -88,7 +91,9 @@ control id, or renaming one.**
   - `skyFill`, plus `pickVisibleFace` and `coverPoint`.
 - **§6.96, `groundLines(fam)`**: the ground's exact fill along a family of straight screen lines,
   clipped to the analytic ground shadow (GS, §1.5, which keeps the plane's height `GS.gy`), Invert
-  and Horizon included — Hatch's ground and Flow's.
+  and Horizon included — Hatch's ground; and **`groundHatch(minS, groundDir, polys)`**, those lines
+  at Min spacing through the point below the model, the ground of the Isolines and Flow.
+  `screenDir(w, d)` (a world direction at a world point, on screen) sits beside them.
 - **`refineSplits`, `HATCH_CAP`** (the Fill cap) and **`invertMesh`** (Invert's gate on the model,
   the same expression as Hatch's `meshInvertActive`).
 - **`visibleOnFace(f, A, B, split)`** (just before §7.5): what of a segment inside face f is seen
@@ -149,7 +154,8 @@ control id, or renaming one.**
   `fills` paths, dots and arcs pieces.
 - `fill-matrix.mjs`: 7 shadow configurations × 5 views, the element count per type.
 - `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f16` (Isolines, Flow,
-  Stipple, Halftone, Scribble, and Flow traced on the surface). Next free fixture id: `f17`.
+  Stipple, Halftone, Scribble, Flow traced on the surface) and `f17`/`f18` (Isolines along the
+  light and the camera). Next free fixture id: `f19`.
 
 ### 0.3 Phase 4 (Halftone) — done
 
@@ -1540,7 +1546,8 @@ This adds a **Trace in: screen / surface** setting to the Flow layer, using the 
 ## 12. Phase 7 — more fields
 
 **IN PROGRESS (2026-10-08).** The user asked for exactly two items for now: the Isolines' light and
-camera directions (the first bullet below). Built, awaiting the user's browser test:
+camera directions (the first bullet below). Built, browser-tested by the user ("all works well"),
+goldens `f17`/`f18` in `6faab86`:
 - **A `field` select on Isolines, labelled "Direction"**: Light / Camera / Axis (Flow's
   `FIELD_OPTIONS`), default Axis, so old scenes are unchanged; X/Y/Z shows only under Axis (user's
   choice of shape and label, 2026-10-08).
@@ -1549,9 +1556,18 @@ camera directions (the first bullet below). Built, awaiting the user's browser t
   view axis — planes of equal depth, in both projections — level 0 at the point nearest the
   camera; they follow the view as it orbits. Offset moves the levels away from the light or camera.
 - Worker: §7.5 builds `h` from that direction (the axis branch is unchanged byte for byte).
-  `verify-golden` identical.
-- Next: the browser test, then fixture layers `f17`/`f18` (Light with lighting; Camera, uniform)
-  and their goldens, then a DONE note here.
+  `verify-golden` identical (`b08f01e`).
+- Fixtures `f17` (Light, lighting) and `f18` (Camera, uniform, offset 0.3, Min spacing 1.5); all
+  earlier entries identical (`6faab86`).
+- **The Isolines' ground, `c238f72` + goldens `a810f94`** (the user's request after the test): with
+  Ground shadow on, the Isolines fill the ground shadow with a straight hatch at Min spacing, as
+  Flow does — Invert shadows and Horizon included, so an inverted layer now fills the page too.
+  The lines run where the levels would cut the ground plane (up × the Direction); a vertical
+  Direction never cuts it and takes up × the light instead, as Flow's ground does. Flow's
+  `flowGround` became the shared `groundHatch(minS, groundDir, polys)` (§6.96), `screenDir`
+  hoisted beside it. Only `f5`/`f6`/`f17`/`f18` moved, in the Ground configurations only; every
+  Flow layer identical.
+- Next: the user's browser test of the Isolines' ground, then a DONE note for this part of §12.
 
 - **Isolines:**
   - an axis taken from the light direction or the view direction;
