@@ -216,8 +216,8 @@ function generate(cam, S, shadingBuffer){
   const circlesPasses = fillPasses.filter(p => p.type === 'circles');
   // The passes that fill the ground shadow by sampling the ground plane
   // point by point (groundProbe): Circles' ground ring set, Stipple,
-  // Halftone and Scribble. Hatch and Flow clip straight lines against the
-  // exact ground shadow instead (GS, 1.5).
+  // Halftone and Scribble. Hatch, the Isolines and Flow clip straight lines
+  // against the exact ground shadow instead (GS, 1.5).
   const groundSampling = fillPasses.some(p => p.type === 'circles' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
   // depth key, affine in screen space, bigger = closer:
   //   perspective → 1/dist   ·   orthographic → view-space z (negative dist)
@@ -388,8 +388,8 @@ function generate(cam, S, shadingBuffer){
      triangles plus the plane's screen-space depth equation (1/z is affine in
      screen space over a plane). The hatch stage clips each carrier against
      these triangles and unions the 1D intervals (groundLines, 6.96, which
-     Flow's ground shares, 7.6) — exact shadow boundaries, zero shadow-map
-     tests, no budget. The plane itself remains structurally invisible: no
+     Flow's and the Isolines' grounds share) — exact shadow boundaries, zero
+     shadow-map tests, no budget. The plane itself remains structurally invisible: no
      edges, no camera occlusion, no lit hatch. gy is the plane's height.
      For watertight meshes the light-facing subset of triangles already covers
      the footprint; otherwise all triangles are used (their union is the exact
@@ -398,7 +398,7 @@ function generate(cam, S, shadingBuffer){
      below the horizon (nothing can land on the plane) or when a projected
      point falls behind the camera's near plane (extreme perspective). */
   let GS = null;
-  gshadow: if (S.ground && S.ground.on && S.hatch && fillPasses.some(p => p.type === 'hatch' || p.type === 'flow')){
+  gshadow: if (S.ground && S.ground.on && S.hatch && fillPasses.some(p => p.type === 'hatch' || p.type === 'flow' || p.type === 'isolines')){
     const L = S.light;
     if (L[1] <= 1e-6) break gshadow;                     // light at/below horizon
     const bb = M.bbox;
@@ -2177,7 +2177,8 @@ function generate(cam, S, shadingBuffer){
   }
 
   /* 6.96 · the ground's fill along straight screen lines — Hatch's ground
-     (8) and Flow's (7.6), exact: clipped against the analytic ground shadow
+     (8), and through groundHatch below the Isolines' (7.5) and Flow's
+     (7.6), exact: clipped against the analytic ground shadow
      (GS, 1.5), not sampled. groundLines(fam) takes a family of parallel lines
      p = n·cc + d·t (fam: nx, ny the unit normal, dx, dy the unit direction,
      t0e..t1e the span of t any line is followed over) and returns null
@@ -2307,6 +2308,66 @@ function generate(cam, S, shadingBuffer){
       if (!stop) outRun(cs,ce);
     };
     return { cLo, cHi, line };
+  };
+  // A world direction d at world point w, as a unit screen direction: the
+  // point ± a small step along d, projected.
+  const dirEps = M.radius * 1e-3;
+  const screenDir = (w, d) => {
+    const p = projectWorld(w[0]+d[0]*dirEps, w[1]+d[1]*dirEps, w[2]+d[2]*dirEps);
+    const q = projectWorld(w[0]-d[0]*dirEps, w[1]-d[1]*dirEps, w[2]-d[2]*dirEps);
+    const ex = p[0]-q[0], ey = p[1]-q[1], l = Math.hypot(ex, ey);
+    return l > 1e-9 ? [ex/l, ey/l] : null;
+  };
+  /* The ground hatch of a fill layer that doesn't fill the ground itself —
+     Flow (7.6) and the Isolines (7.5): groundLines' lines at Min spacing
+     (minS, px — the ground has no tone), along groundDir(w), a layer's own
+     screen direction on the ground at world point w (null: no lines), read
+     at the point below the model and kept for every line, and through that
+     point. Pushed onto polys as two-point lines; true when it hit the Fill
+     cap. Gaps under half MIN_SEG along a line are bridged and pieces under
+     MIN_SEG dropped, as Hatch's are. */
+  const groundHatch = (minS, groundDir, polys) => {
+    if (!GS) return false;
+    // Ref point 0 of GS's plane: in front of the camera whenever GS exists.
+    const anchor = [M.center[0], GS.gy, M.center[2]];
+    const d = groundDir(anchor);
+    if (!d) return false;
+    const [dx, dy] = d, nx = -dy, ny = dx;
+    const a = projectWorld(anchor[0], anchor[1], anchor[2]);
+    const c0 = a[0]*nx + a[1]*ny;
+    let t0e = 1/0, t1e = -1/0;
+    const pb = groundPageBounds;
+    for (const [qx,qy] of [[pb.x0,pb.y0],[pb.x1,pb.y0],[pb.x0,pb.y1],[pb.x1,pb.y1],
+                           [GS.bx0,GS.by0],[GS.bx1,GS.by0],[GS.bx0,GS.by1],[GS.bx1,GS.by1]]){
+      const tt = qx*dx + qy*dy;
+      if (tt<t0e)t0e=tt; if (tt>t1e)t1e=tt;
+    }
+    const ground = groundLines({ nx, ny, dx, dy, t0e, t1e });
+    const gapT = MIN_SEG*0.5, ivs = [];
+    let total = 0;
+    for (let k = Math.ceil((ground.cLo-c0)/minS), kEnd = Math.floor((ground.cHi-c0)/minS); k <= kEnd; k++){
+      const cc = c0 + k*minS;
+      ivs.length = 0;
+      ground.line(cc, (u0, u1, hid) => {
+        let u = 0;
+        for (let hi=0; hi<hid.length; hi+=2){
+          if (hid[hi] > u) ivs.push(u0+(u1-u0)*u, u0+(u1-u0)*hid[hi]);
+          u = hid[hi+1];
+        }
+        if (u < 1) ivs.push(u0+(u1-u0)*u, u1);
+        return false;
+      });
+      // groundLines hands the stretches over in order along the line
+      for (let i=0; i<ivs.length; ){
+        const s = ivs[i];
+        let e = ivs[i+1];
+        for (i+=2; i<ivs.length && ivs[i] - e <= gapT; i+=2) if (ivs[i+1] > e) e = ivs[i+1];
+        if (e - s < MIN_SEG) continue;
+        polys.push({ pts: [[nx*cc+dx*s, ny*cc+dy*s], [nx*cc+dx*e, ny*cc+dy*e]], closed: false });
+        if (++total > HATCH_CAP) return true;
+      }
+    }
+    return false;
   };
 
   // The fill layers' output cap — user-configurable (see the Fill cap
@@ -2536,10 +2597,10 @@ function generate(cam, S, shadingBuffer){
        per point from the buffer in Smooth shading. Tone: uniform keeps
        every level. Invert shadows negates the lighting decision per point,
        as Hatch does (a uniform layer ignores it — nothing to invert). The
-       ground gets nothing: a slice never crosses the level ground plane on
-       the default (vertical) axis, and on the others it would be straight
-       lines Hatch draws — so unlike Hatch/Circles, an inverted layer
-       doesn't fill the page outside the ground shadow either.
+       ground isn't sliced (on the default vertical axis a slice never
+       crosses it): with Ground shadow on it gets a straight hatch at Min
+       spacing (groundHatch, 6.96, as Flow's), Invert shadows and Horizon
+       included (the user's request, 2026-10-08).
      - Visibility: each segment lies inside its face, so occlude() skips
        exactly that face, as Hatch does for its carrier pieces. */
   // Invert shadows on the model surface for the sampled fill types
@@ -2621,14 +2682,15 @@ function generate(cam, S, shadingBuffer){
       // camera — g the unit vector toward the light, or the view's back axis
       // (so the levels are planes of equal depth) — which puts h0, level 0's
       // anchor, at the point nearest the light or the camera.
-      let h0 = Infinity;
+      let h0 = Infinity, g;
       if (pass.field === 'light' || pass.field === 'camera'){
         const bl = Math.hypot(V[2], V[6], V[10]) || 1;
-        const g = pass.field === 'light' ? [Lx, Ly, Lz] : [V[2]/bl, V[6]/bl, V[10]/bl];
+        g = pass.field === 'light' ? [Lx, Ly, Lz] : [V[2]/bl, V[6]/bl, V[10]/bl];
         for (let i=0; i<nv; i++){ h[i] = -(g[0]*pos[i*3] + g[1]*pos[i*3+1] + g[2]*pos[i*3+2]); if (h[i] < h0) h0 = h[i]; }
       } else {
         const ax = CAD_AXES[pass.axis] || CAD_AXES.z;
         for (let i=0; i<nv; i++){ h[i] = ax.sign * pos[i*3+ax.index]; if (h[i] < h0) h0 = h[i]; }
+        g = [0, 0, 0]; g[ax.index] = ax.sign;
       }
       const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
       const offset = Number.isFinite(pass.offset) ? Math.min(1, Math.max(0, pass.offset)) : 0;
@@ -2675,6 +2737,19 @@ function generate(cam, S, shadingBuffer){
         const keeps = ch.faces.map((f, i) => keepFor(f, ch.k, ch.pts[i], ch.pts[i+1]));
         for (const p of assembleChain(ch.pts, ch.closed, keeps, MIN_SEG)) polys.push(p);
       }
+      // The ground's hatch runs where the levels would cut the ground plane:
+      // along up × g. A vertical Direction never cuts it, so there it runs
+      // along up × the light, as Flow's ground does under the Axis field —
+      // and with the light straight overhead too, not at all. Unit vectors
+      // under a thousandth apart count as parallel, as in Flow's strokeDir.
+      const groundDir = w => {
+        for (const v of [g, [Lx, Ly, Lz]]){
+          const l = Math.hypot(v[2], v[0]);
+          if (l >= 1e-3) return screenDir(w, [v[2]/l, 0, -v[0]/l]);
+        }
+        return null;
+      };
+      if (groundHatch(minS, groundDir, polys)) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
       if (polys.length) fills[pass.id] = packPaths(polys);
     }
   }
@@ -2721,7 +2796,6 @@ function generate(cam, S, shadingBuffer){
   const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
   let samplerFor = null, joinsFor = null, surfaceAt = null, hardBetween = null;
   if (sampledPasses.length){
-    const dirEps = M.radius * 1e-3;
     const groundOn = !!(groundProbe && sharedShadowMap.kept);
     const GROUND_N = [0, 1, 0];
     const GROUND_CORNERS = [GROUND_N, GROUND_N, GROUND_N], GROUND_W = [1, 0, 0];
@@ -2770,13 +2844,6 @@ function generate(cam, S, shadingBuffer){
       const l = Math.hypot(e1x, e1y, e1z);
       e1x/=l; e1y/=l; e1z/=l;
       return [[e1x, e1y, e1z], [n[1]*e1z-n[2]*e1y, n[2]*e1x-n[0]*e1z, n[0]*e1y-n[1]*e1x]];
-    };
-    // A world direction d at world point w, as a unit screen direction.
-    const screenDir = (w, d) => {
-      const p = projectWorld(w[0]+d[0]*dirEps, w[1]+d[1]*dirEps, w[2]+d[2]*dirEps);
-      const q = projectWorld(w[0]-d[0]*dirEps, w[1]-d[1]*dirEps, w[2]-d[2]*dirEps);
-      const ex = p[0]-q[0], ey = p[1]-q[1], l = Math.hypot(ex, ey);
-      return l > 1e-9 ? [ex/l, ey/l] : null;
     };
     /* joinsFor(creaseStop) → joins(P, Q): whether probe Q (a probe or a
        surfaceAt record: { ground, f, px, py }) continues P's surface patch —
@@ -3024,7 +3091,7 @@ function generate(cam, S, shadingBuffer){
      Min length then counts what is left on paper.
      The ground (Ground shadow on) is not traced, in either mode: it is a
      plain straight hatch at Min spacing — the ground has no tone — clipped
-     to the ground shadow exactly as Hatch's is (groundLines, 6.96), Invert
+     to the ground shadow exactly as Hatch's is (groundHatch, 6.96), Invert
      shadows and Horizon included. Its lines run along the field's ground
      direction as seen at the point below the model (probe.groundDir) and
      through that point. Traced, they would all follow one 3D direction and
@@ -3035,52 +3102,6 @@ function generate(cam, S, shadingBuffer){
   if (flowPasses.length){
     const FLOW_D_TEST = 0.5;           // Jobard–Lefer's d_test: a line stops at half its separation from another
     const FLOW_SIMPLIFY_PX = 0.1;      // how far the posted polyline may stray from the traced one
-    // The ground hatch of one pass, pushed onto polys as two-point lines;
-    // true when it hit the Fill cap. Gaps under half MIN_SEG along a line
-    // are bridged and pieces under MIN_SEG dropped, as Hatch's are.
-    const flowGround = (minS, probe, polys) => {
-      if (!GS) return false;
-      // Ref point 0 of GS's plane: in front of the camera whenever GS exists.
-      const anchor = [M.center[0], GS.gy, M.center[2]];
-      const d = probe.groundDir(anchor);
-      if (!d) return false;
-      const [dx, dy] = d, nx = -dy, ny = dx;
-      const a = projectWorld(anchor[0], anchor[1], anchor[2]);
-      const c0 = a[0]*nx + a[1]*ny;
-      let t0e = 1/0, t1e = -1/0;
-      const pb = groundPageBounds;
-      for (const [qx,qy] of [[pb.x0,pb.y0],[pb.x1,pb.y0],[pb.x0,pb.y1],[pb.x1,pb.y1],
-                             [GS.bx0,GS.by0],[GS.bx1,GS.by0],[GS.bx0,GS.by1],[GS.bx1,GS.by1]]){
-        const tt = qx*dx + qy*dy;
-        if (tt<t0e)t0e=tt; if (tt>t1e)t1e=tt;
-      }
-      const ground = groundLines({ nx, ny, dx, dy, t0e, t1e });
-      const gapT = MIN_SEG*0.5, ivs = [];
-      let total = 0;
-      for (let k = Math.ceil((ground.cLo-c0)/minS), kEnd = Math.floor((ground.cHi-c0)/minS); k <= kEnd; k++){
-        const cc = c0 + k*minS;
-        ivs.length = 0;
-        ground.line(cc, (u0, u1, hid) => {
-          let u = 0;
-          for (let hi=0; hi<hid.length; hi+=2){
-            if (hid[hi] > u) ivs.push(u0+(u1-u0)*u, u0+(u1-u0)*hid[hi]);
-            u = hid[hi+1];
-          }
-          if (u < 1) ivs.push(u0+(u1-u0)*u, u1);
-          return false;
-        });
-        // groundLines hands the stretches over in order along the line
-        for (let i=0; i<ivs.length; ){
-          const s = ivs[i];
-          let e = ivs[i+1];
-          for (i+=2; i<ivs.length && ivs[i] - e <= gapT; i+=2) if (ivs[i+1] > e) e = ivs[i+1];
-          if (e - s < MIN_SEG) continue;
-          polys.push({ pts: [[nx*cc+dx*s, ny*cc+dy*s], [nx*cc+dx*e, ny*cc+dy*e]], closed: false });
-          if (++total > HATCH_CAP) return true;
-        }
-      }
-      return false;
-    };
     // Trace in: Surface — the model's lines traced on the mesh (above), their
     // hidden parts then removed. → { polys, capped }, as traceStreamlines.
     const flowOnSurface = (pass, minS, maxS, probe) => {
@@ -3151,7 +3172,7 @@ function generate(cam, S, shadingBuffer){
         minLength: Math.max(0, pass.minLength || 0), cap: HATCH_CAP, cell: Math.max(minS, maxS/4),
         simplify: FLOW_SIMPLIFY_PX, rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1),
         probe, joins: joinsFor(pass.creaseStop !== false) });
-      const groundCapped = flowGround(minS, probe, polys);
+      const groundCapped = groundHatch(minS, probe.groundDir, polys);
       if (capped || groundCapped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
       if (polys.length) fills[pass.id] = packPaths(polys);
     }

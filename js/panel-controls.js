@@ -267,7 +267,8 @@ export function gatherSettings(){
     invertShadows: $('invertShadows').checked,
     // With Invert shadows and Ground shadow: the inverted ground fill stops
     // at the horizon (true) or fills the page above it too (false) — every
-    // fill type that fills the ground (Hatch, Circles, Flow, Stipple).
+    // fill type's ground fill (all of them; the Isolines and Flow draw it as
+    // a straight hatch).
     horizon: $('horizon').checked,
     // The worker-px rectangle whose image, under computePaperLayout's own
     // contain-fit transform (page_mm = offX + px*scale), lands exactly on
