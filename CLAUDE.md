@@ -41,8 +41,8 @@ geometry `arcs`, dots filled with rings one pen width apart, so its solve reads 
 `penWidth` on the type), and Phase 5 (§10: the Scribble type, `js/worker/scribble.js`, a
 turn-aware tour through Stipple's points, geometry `paths`). All five planned types are done,
 and so is Phase 6 (§11: Flow's Trace in: Surface, `traceIn`, and Flow's ground as a straight hatch
-in both modes). Phase 7 (§12, more fields) is in progress: the Isolines' Direction (Light / Camera /
-Axis) and their ground hatch — the plan's §0 says where it stands.
+in both modes). Of Phase 7 (§12, more fields), the Isolines' Direction (Light / Camera / Axis) and
+their ground hatch are done; the rest isn't started — the plan's §0 says where it stands.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,

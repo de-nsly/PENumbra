@@ -15,12 +15,11 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-08 — Phase 6 done; Phase 7 in progress.** Everything on `new-shading-types` is
+**As of 2026-10-08 — Phase 6 done; Phase 7 partly done.** Everything on `new-shading-types` is
 committed and `verify-golden` is identical. The user has browser-tested everything through Phase 6
 (Flow traced on the surface, Flow's ground as a straight hatch). Of **Phase 7 (§12)** the user asked
-for only the Isolines' light and camera directions so far (built, tested, goldens), then for the
-Isolines to hatch the ground shadow as Flow does (built, awaiting the browser test) — the §12 note
-says what's next. Propose before coding anything else there (§0.1: the user
+for only the Isolines' light and camera directions so far, then for the Isolines to hatch the
+ground shadow as Flow does — both done, tested, with goldens. Nothing else in §12 is started. Propose before coding anything else there (§0.1: the user
 likes a proposal shown first, and names keys).
 
 | | state |
@@ -34,7 +33,7 @@ likes a proposal shown first, and names keys).
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
 | Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
 | Phase 6 (§11) | **done** — Flow's **Trace in: Surface** (`traceIn`), and Flow's ground as a straight hatch in both modes |
-| Phase 7 (§12) | **in progress** — Isolines' Direction: Light / Camera done; the Isolines' ground hatch built, browser test next |
+| Phase 7 (§12) | **partly done** — the Isolines' Direction (Light / Camera) and ground hatch; the rest not started |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
 spec, and how it was verified, with commit hashes. The spec text is kept below each note.
@@ -1567,7 +1566,10 @@ goldens `f17`/`f18` in `6faab86`:
   `flowGround` became the shared `groundHatch(minS, groundDir, polys)` (§6.96), `screenDir`
   hoisted beside it. Only `f5`/`f6`/`f17`/`f18` moved, in the Ground configurations only; every
   Flow layer identical.
-- Next: the user's browser test of the Isolines' ground, then a DONE note for this part of §12.
+- Browser-tested by the user ("everything seems to work as expected", 2026-10-08). **This part of
+  §12 is DONE.** The rest of the section below (distance from a point, view depth, isophotes;
+  Flow's noise and curvature fields; ink avoidance) is not started: the user picks, and a
+  proposal comes first.
 
 - **Isolines:**
   - an axis taken from the light direction or the view direction;
