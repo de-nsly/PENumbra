@@ -50,7 +50,7 @@ layer the app draws is covered, except the two things in the last section:
 - **combined** — one SVG at the scene's own camera and settings, by
   SHA-256, in `golden/combined-sha256.txt`.
 - **fill matrix** — `fill-matrix.mjs`, golden `golden/fills-<scene>.json`:
-  every enabled fill layer (four Hatch, three Circles, two Isolines, four
+  every enabled fill layer (four Hatch, three Circles, four Isolines, four
   Flow — two traced on the surface —, two Stipple, two Halftone, two
   Scribble, with Tone: uniform among them — `fixture-defs.mjs`)
   under seven shadow configurations (Soft / Soft+Cast / Cast only / all /

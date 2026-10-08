@@ -229,6 +229,7 @@
    "dash": "solid",
    "texture": [],
    "tone": "lighting",
+   "field": "axis",
    "axis": "z",
    "offset": 0,
    "minSpacing": 1,
@@ -243,6 +244,7 @@
    "dash": "solid",
    "texture": [],
    "tone": "uniform",
+   "field": "axis",
    "axis": "x",
    "offset": 0.5,
    "minSpacing": 2,
@@ -450,6 +452,36 @@
    "creaseStop": false,
    "seed": 7,
    "seedRandom": false
+  },
+  {
+   "id": "f17",
+   "type": "isolines",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "lighting",
+   "field": "light",
+   "axis": "z",
+   "offset": 0,
+   "minSpacing": 1,
+   "maxSpacing": 4,
+   "threshold": 0.92
+  },
+  {
+   "id": "f18",
+   "type": "isolines",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "uniform",
+   "field": "camera",
+   "axis": "z",
+   "offset": 0.3,
+   "minSpacing": 1.5,
+   "maxSpacing": 4,
+   "threshold": 0.92
   }
  ]
 }
