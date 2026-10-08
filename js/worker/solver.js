@@ -200,7 +200,7 @@ function generate(cam, S, shadingBuffer){
   // Fill passes — one descriptor per enabled fill layer, in layer order (see
   // fillPasses in js/panel-controls.js): hatch {id, type, tone, angleDeg,
   // minS, maxS, thr}, circles {id, type, tone, minS, maxS, thr, centerX,
-  // centerY}, isolines {id, type, tone, axis, offset, minS, maxS, thr}, flow
+  // centerY}, isolines {id, type, tone, field, axis, offset, minS, maxS, thr}, flow
   // {id, type, tone, traceIn, field, axis, angleDeg, minS, maxS, thr, gamma,
   // minLength, creaseStop, seed, seedRandom}, stipple {id, type, tone, minS,
   // maxS, thr, gamma, shape, radius, length, strokeDir, field, axis,
@@ -2522,8 +2522,9 @@ function generate(cam, S, shadingBuffer){
     if (segs.length) circlePatternSegs[circlesPass.id] = mergeRingPieces(segs, MIN_SEG*0.5);
   }
 
-  /* 7.5 · isolines — level lines of a world axis on the visible surface
-     (docs/shading-types-plan.md §6). isolines.js finds and chains each
+  /* 7.5 · isolines — level lines on the visible surface along a world axis,
+     the light or the view axis (docs/shading-types-plan.md §6, §12).
+     isolines.js finds and chains each
      level's crossings; this block decides what of every chain segment to
      keep, and posts the polylines as a `paths` payload in fills[id].
      - Spacing: Min spacing in paper mm becomes a world-unit level step
@@ -2615,9 +2616,20 @@ function generate(cam, S, shadingBuffer){
     };
     const h = new Float64Array(nv);
     for (const pass of isolinesPasses){
-      const ax = CAD_AXES[pass.axis] || CAD_AXES.z;
+      // The scalar the levels slice, per vertex, along the Direction (plan
+      // §12): a CAD axis, or minus the distance toward the light or the
+      // camera — g the unit vector toward the light, or the view's back axis
+      // (so the levels are planes of equal depth) — which puts h0, level 0's
+      // anchor, at the point nearest the light or the camera.
       let h0 = Infinity;
-      for (let i=0; i<nv; i++){ h[i] = ax.sign * pos[i*3+ax.index]; if (h[i] < h0) h0 = h[i]; }
+      if (pass.field === 'light' || pass.field === 'camera'){
+        const bl = Math.hypot(V[2], V[6], V[10]) || 1;
+        const g = pass.field === 'light' ? [Lx, Ly, Lz] : [V[2]/bl, V[6]/bl, V[10]/bl];
+        for (let i=0; i<nv; i++){ h[i] = -(g[0]*pos[i*3] + g[1]*pos[i*3+1] + g[2]*pos[i*3+2]); if (h[i] < h0) h0 = h[i]; }
+      } else {
+        const ax = CAD_AXES[pass.axis] || CAD_AXES.z;
+        for (let i=0; i<nv; i++){ h[i] = ax.sign * pos[i*3+ax.index]; if (h[i] < h0) h0 = h[i]; }
+      }
       const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
       const offset = Number.isFinite(pass.offset) ? Math.min(1, Math.max(0, pass.offset)) : 0;
       const thr = castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off

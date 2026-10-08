@@ -15,11 +15,12 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-08 — Phase 6 done; Phase 7 next.** Everything on `new-shading-types` is
+**As of 2026-10-08 — Phase 6 done; Phase 7 in progress.** Everything on `new-shading-types` is
 committed and `verify-golden` is identical. The user has browser-tested everything through Phase 6
-(Flow traced on the surface, Flow's ground as a straight hatch). The user asked for **Phase 7
-(§12)** after Phase 6; it has not been started. Read its section and propose before coding (§0.1:
-the user likes a proposal shown first, and names keys).
+(Flow traced on the surface, Flow's ground as a straight hatch). Of **Phase 7 (§12)** the user asked
+for only the Isolines' light and camera directions so far; they are built and await the browser
+test — the §12 note says what's next. Propose before coding anything else there (§0.1: the user
+likes a proposal shown first, and names keys).
 
 | | state |
 |---|---|
@@ -32,7 +33,7 @@ the user likes a proposal shown first, and names keys).
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
 | Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
 | Phase 6 (§11) | **done** — Flow's **Trace in: Surface** (`traceIn`), and Flow's ground as a straight hatch in both modes |
-| Phase 7 (§12) | **next** — more fields |
+| Phase 7 (§12) | **in progress** — Isolines' Direction: Light / Camera built, browser test next |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
 spec, and how it was verified, with commit hashes. The spec text is kept below each note.
@@ -1537,6 +1538,20 @@ This adds a **Trace in: screen / surface** setting to the Flow layer, using the 
 ---
 
 ## 12. Phase 7 — more fields
+
+**IN PROGRESS (2026-10-08).** The user asked for exactly two items for now: the Isolines' light and
+camera directions (the first bullet below). Built, awaiting the user's browser test:
+- **A `field` select on Isolines, labelled "Direction"**: Light / Camera / Axis (Flow's
+  `FIELD_OPTIONS`), default Axis, so old scenes are unchanged; X/Y/Z shows only under Axis (user's
+  choice of shape and label, 2026-10-08).
+- **Light:** levels square to the light direction, level 0 at the point nearest the light (rings
+  round the lit pole on a sphere, parallel to the terminator). **Camera:** levels square to the
+  view axis — planes of equal depth, in both projections — level 0 at the point nearest the
+  camera; they follow the view as it orbits. Offset moves the levels away from the light or camera.
+- Worker: §7.5 builds `h` from that direction (the axis branch is unchanged byte for byte).
+  `verify-golden` identical.
+- Next: the browser test, then fixture layers `f17`/`f18` (Light with lighting; Camera, uniform)
+  and their goldens, then a DONE note here.
 
 - **Isolines:**
   - an axis taken from the light direction or the view direction;

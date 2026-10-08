@@ -149,15 +149,19 @@ export const LAYER_TYPES = {
     { key:'centerX',    label:'Center X',    paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
     { key:'centerY',    label:'Center Y',    paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
   ]},
-  // Level lines of a world axis on the surface — parallel slices, like
-  // height lines (docs/shading-types-plan.md §6; the worker's isolines.js).
-  // The axis is a CAD letter, Z up, as the axis gizmo and the Rotate
-  // sliders present it — the worker turns it into its own Y-up frame
+  // Level lines on the surface — parallel slices, like height lines
+  // (docs/shading-types-plan.md §6; the worker's isolines.js), stacked along
+  // a Direction: the light (level 0 nearest it), the camera's view axis
+  // (planes of equal depth, level 0 nearest the camera — plan §12) or a
+  // world axis. The axis is a CAD letter, Z up, as the axis gizmo and the
+  // Rotate sliders present it — the worker turns it into its own Y-up frame
   // (CAD_AXES in solver.js). Offset shifts every level by a fraction of Min
   // spacing, which moves a level off a flat face lying exactly on it.
   isolines: { kind:'fill', name:'Isolines', geometry:'paths', host:'fillRows', pen:'p5', settings:[
     TONE_SETTING,
-    { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS },
+    { key:'field',      label:'Direction', kind:'select', def:'axis', options:FIELD_OPTIONS },
+    { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS,
+      showIf:{ key:'field', values:['axis'] } },
     { key:'offset',     label:'Offset',      min:0,   max:1,  step:0.01, def:0,    unit:'',   decimals:2 },
     { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
     { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:4,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
