@@ -36,7 +36,7 @@ node tools/harness/verify-golden.mjs
 Must end with `RESULT: all golden outputs identical`. The captures run side by
 side, each fill matrix split into seven processes (`fill-matrix.mjs --part
 i/n`), as many at once as cores and free memory allow — `--jobs N` sets it.
-About nine minutes with three at once (2026-10-07). Every
+About 13 minutes with three at once (2026-10-08). Every
 layer the app draws is covered, except the two things in the last section:
 
 | scene | sweep (28 views) | combined SVG hash | fill matrix |
@@ -50,14 +50,15 @@ layer the app draws is covered, except the two things in the last section:
 - **combined** — one SVG at the scene's own camera and settings, by
   SHA-256, in `golden/combined-sha256.txt`.
 - **fill matrix** — `fill-matrix.mjs`, golden `golden/fills-<scene>.json`:
-  every enabled fill layer (four Hatch, three Circles, two Isolines, two
-  Flow, two Stipple, two Halftone, two Scribble, with Tone: uniform among them —
-  `fixture-defs.mjs`)
+  every enabled fill layer (four Hatch, three Circles, two Isolines, four
+  Flow — two traced on the surface —, two Stipple, two Halftone, two
+  Scribble, with Tone: uniform among them — `fixture-defs.mjs`)
   under seven shadow configurations (Soft / Soft+Cast / Cast only / all /
   all+Invert / Ground only / all+Invert+Horizon, Flat shading) at five
   views, one of them a low perspective view with the horizon on the page.
-  About four minutes per scene — the inverted Flow and Stipple fills of a
-  whole page are the slow solves.
+  The slow solves are the inverted Stipple fill of a whole page and Flow
+  traced on the surface; the whole check took about 13 minutes with three
+  at once (2026-10-08).
 
 A new check starts with no golden; `--capture-missing` writes the goldens
 that don't exist yet and never overwrites one that does, so adding coverage

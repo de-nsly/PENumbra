@@ -18,7 +18,9 @@
      field, uniform); then two Halftone layers (the defaults with
      lighting; a coarser grid, uniform, off-centre and turned); then two
      Scribble layers with fixed seeds (the defaults with lighting;
-     uniform, Turn 0, straight, a longer jump).
+     uniform, Turn 0, straight, a longer jump); then two Flow layers traced
+     on the surface with fixed seeds (the light field with lighting; the X
+     axis field, uniform, at an angle, Stop at creases off).
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),
@@ -64,6 +66,11 @@ export function fixtureFillLayers(){
     // creases off.
     newFillLayer('scribble', 'f13', { on: true, seed: 1 }),
     newFillLayer('scribble', 'f14', { on: true, tone: 'uniform', minSpacing: 1.2, maxJump: 4, turn: 0, smooth: false, creaseStop: false, seed: 5 }),
+    // Flow traced on the surface (plan §11), each with a fixed seed: the
+    // light field with lighting, and the X axis field, uniform, turned by an
+    // angle, Stop at creases off.
+    newFillLayer('flow',     'f15', { on: true, traceIn: 'surface', seed: 1 }),
+    newFillLayer('flow',     'f16', { on: true, traceIn: 'surface', tone: 'uniform', field: 'axis', axis: 'x', angleDeg: 20, minSpacing: 1.5, creaseStop: false, seed: 7 }),
   ];
 }
 export const FIXTURE_FILL_IDS = fixtureFillLayers().map(L => L.id);
