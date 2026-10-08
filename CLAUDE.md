@@ -42,8 +42,9 @@ geometry `arcs`, dots filled with rings one pen width apart, so its solve reads 
 turn-aware tour through Stipple's points, geometry `paths`). All five planned types are done,
 and so is Phase 6 (§11: Flow's Trace in: Surface, `traceIn`, and Flow's ground as a straight hatch
 in both modes). Of Phase 7 (§12, more fields), the Isolines' Direction (Light / Camera / Axis) and
-their ground hatch are done; the **Curvature** fill type (`js/worker/curvature.js`) is built and a
-**Noise** type is next — the plan's §0 and §12 say where it stands.
+their ground hatch and the **Curvature** fill type (`js/worker/curvature.js`) are done; the
+**Noise** fill type (`valueNoise3`, `random.js`) is built — the plan's §0 and §12 say where it
+stands. Curvature and Noise are Flow with their own field: Flow's code traces them.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
@@ -152,7 +153,8 @@ you're editing first.
      (`dotRings`), driven by the same probe in its coverage mode; clipping stays in `generate()` §7.8.
    - `scribble.js` — the Scribble fill type's tour through Stipple's points (`scribbleTour`) and its
      Catmull-Rom spline (`strokePolyline`); the surface tests arrive as callbacks (`generate()` §7.9).
-   - `random.js` — `seededRandom`, the seeded PRNG every random fill type draws from (one per layer).
+   - `random.js` — `seededRandom`, the seeded PRNG every random fill type draws from (one per layer),
+     and `valueNoise3`, the Noise fill type's seeded 3D noise.
    - `geom-utils.js` also holds `packPaths`, the `paths` payload every polyline fill type posts.
    - `solver.js` — `generate()`/`generateRawEdges()` (the actual HLR solve) and the `self.onmessage`
      dispatcher; composes the modules above.

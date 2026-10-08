@@ -15,7 +15,7 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-08 — Phase 6 done; Phase 7 in progress (the §12 note: Curvature built, Noise next).** Everything on `new-shading-types` is
+**As of 2026-10-08 — Phase 6 done; Phase 7 in progress (the §12 note: Curvature done, Noise built).** Everything on `new-shading-types` is
 committed and `verify-golden` is identical. The user has browser-tested everything through Phase 6
 (Flow traced on the surface, Flow's ground as a straight hatch). Of **Phase 7 (§12)** the user asked
 for only the Isolines' light and camera directions so far, then for the Isolines to hatch the
@@ -33,7 +33,7 @@ likes a proposal shown first, and names keys).
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
 | Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
 | Phase 6 (§11) | **done** — Flow's **Trace in: Surface** (`traceIn`), and Flow's ground as a straight hatch in both modes |
-| Phase 7 (§12) | **in progress** — Isolines' Direction and ground hatch done; **Curvature** type built, browser test next; then **Noise** |
+| Phase 7 (§12) | **in progress** — Isolines' Direction and ground hatch, and the **Curvature** type, done; the **Noise** type built, browser test next |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
 spec, and how it was verified, with commit hashes. The spec text is kept below each note.
@@ -1597,7 +1597,22 @@ scratch copy of the worker and rendered on demo, arches and knot (artifact
 - `layers.js`: `curvature` with Tone, Trace in, Direction, then Flow's settings, now shared
   constants (`TRACE_IN_SETTING`, `STREAMLINE_SETTINGS`).
 - `verify-golden` identical. No measurable cost for the estimate (knot ~0.6 s per solve).
-- Next: the browser test, fixtures `f19`/`f20` and goldens, then Noise.
+- Browser-tested by the user ("everything seems to work as planned"); fixtures `f19` (Across,
+  lighting) and `f20` (Along, uniform, Angle 20°, Stop at creases off), both screen mode, goldens
+  `9497e74` — all earlier entries identical; 9 majority passes instead of 10 moved only them.
+  **Curvature is DONE.**
+
+**Noise, built (awaiting the browser test):**
+- `valueNoise3(seed)` in `random.js`: stateless hashed-lattice value noise in 3D, one field per
+  channel.
+- The sampler's `noiseDir`: a 3D noise vector (two octaves) at the world point, fixed to the
+  object, one lattice cell the layer's Scale on paper (via `pxPerWorldUnit`), laid into the
+  tangent plane and turned by Angle; under `NOISE_MIN_LEN` the light field takes over. Noise
+  passes run through Flow's block. Flow, Curvature and Noise share `turned` (the Angle turn).
+- `layers.js`: `noise` with Tone, Trace in, Scale (5–100 mm, default 30 — 10 mm looked like
+  brain coral on the demo and the knot), then the shared streamline settings.
+- `verify-golden` identical.
+- Next: the browser test, fixtures `f21`/`f22` and goldens, then a DONE note for Phase 7.
 
 - **Isolines:**
   - an axis taken from the light direction or the view direction;

@@ -15,7 +15,7 @@ import { curvatureField } from './curvature.js';
 import { poissonDots } from './poisson.js';
 import { halftoneDots } from './halftone.js';
 import { scribbleTour, strokePolyline } from './scribble.js';
-import { seededRandom } from './random.js';
+import { seededRandom, valueNoise3 } from './random.js';
 /* Occlusion depth bias. The bias has exactly two legitimate jobs: absorb
    floating-point noise, and keep a surface from occluding edges that lie ON
    that surface (crease/silhouette edges vs. their fan-neighbor faces, or
@@ -205,6 +205,7 @@ function generate(cam, S, shadingBuffer){
   // thr}, flow {id, type, tone, traceIn, field, axis, angleDeg, minS, maxS,
   // thr, gamma, minLength, creaseStop, seed, seedRandom}, curvature {as
   // flow, with direction ('across' | 'along') instead of field and axis},
+  // noise {as flow, with scale (px, one noise lattice cell) instead},
   // stipple {id, type, tone, minS, maxS, thr, gamma, shape, radius, length,
   // strokeDir, field, axis, angleDeg, creaseStop, seed, seedRandom},
   // halftone {id, type, tone, pitch,
@@ -410,7 +411,7 @@ function generate(cam, S, shadingBuffer){
      below the horizon (nothing can land on the plane) or when a projected
      point falls behind the camera's near plane (extreme perspective). */
   let GS = null;
-  gshadow: if (S.ground && S.ground.on && S.hatch && fillPasses.some(p => p.type === 'hatch' || p.type === 'flow' || p.type === 'curvature' || p.type === 'isolines')){
+  gshadow: if (S.ground && S.ground.on && S.hatch && fillPasses.some(p => p.type === 'hatch' || p.type === 'flow' || p.type === 'curvature' || p.type === 'noise' || p.type === 'isolines')){
     const L = S.light;
     if (L[1] <= 1e-6) break gshadow;                     // light at/below horizon
     const bb = M.bbox;
@@ -2331,8 +2332,9 @@ function generate(cam, S, shadingBuffer){
     return l > 1e-9 ? [ex/l, ey/l] : null;
   };
   /* The ground hatch of a fill layer that doesn't fill the ground itself —
-     Flow and Curvature (7.6) and the Isolines (7.5): groundLines' lines at
-     Min spacing (minS, px — the ground has no tone), along groundDir(w), a layer's own
+     Flow, Curvature and Noise (7.6) and the Isolines (7.5): groundLines'
+     lines at Min spacing (minS, px — the ground has no tone), along
+     groundDir(w), a layer's own
      screen direction on the ground at world point w (null: no lines), read
      at the point below the model and kept for every line, and through that
      point. Pushed onto polys as two-point lines; true when it hit the Fill
@@ -2805,11 +2807,14 @@ function generate(cam, S, shadingBuffer){
        is undefined; the Axis and Camera fields fall back to the light there
        (a CAD face square to the axis, or seen head-on). The 3D direction
        reaches the screen by projecting the point ± a small step along it. */
-  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'curvature' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
+  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'curvature' || p.type === 'noise' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
   let samplerFor = null, joinsFor = null, surfaceAt = null, hardBetween = null;
   // The Curvature type's least summed confidence (0..1) that still gives a
   // direction; below it the light field takes over (plan §12 prototype).
   const CURV_MIN_CONF = 0.2;
+  // The Noise type's shortest tangent noise vector that still gives a
+  // direction (the vector is about 0..1.5 long); below it, the light's.
+  const NOISE_MIN_LEN = 1e-3;
   if (sampledPasses.length){
     const groundOn = !!(groundProbe && sharedShadowMap.kept);
     const GROUND_N = [0, 1, 0];
@@ -2939,6 +2944,12 @@ function generate(cam, S, shadingBuffer){
          g (a torus top under the Axis field) two corners point nearly
          opposite ways, and what is left of their sum points anywhere. Null
          where the sum vanishes. */
+      // u turned in the plane square to n by the angle whose cosine and sine
+      // are c and s — toward u × n, as Angle turns every field.
+      const turned = (u, n, c, s) => {
+        const v = [u[1]*n[2]-u[2]*n[1], u[2]*n[0]-u[0]*n[2], u[0]*n[1]-u[1]*n[0]];   // u × n, so n × v = u
+        return [c*u[0]+s*v[0], c*u[1]+s*v[1], c*u[2]+s*v[2]];
+      };
       const strokeDir = (n, g, corners, w) => {
         const [e1, e2] = tangentBasis(n);
         let zr = 0, zi = 0;
@@ -2950,9 +2961,7 @@ function generate(cam, S, shadingBuffer){
         }
         if (Math.hypot(zr, zi) < 1e-6) return null;
         const phi = Math.atan2(zi, zr) / 2, cp = Math.cos(phi), sp = Math.sin(phi);
-        const u = [cp*e1[0]+sp*e2[0], cp*e1[1]+sp*e2[1], cp*e1[2]+sp*e2[2]];
-        const v = [u[1]*n[2]-u[2]*n[1], u[2]*n[0]-u[0]*n[2], u[0]*n[1]-u[1]*n[0]];   // u × n, so n × v = u
-        return [ca*u[0]+sa*v[0], ca*u[1]+sa*v[1], ca*u[2]+sa*v[2]];
+        return turned([cp*e1[0]+sp*e2[0], cp*e1[1]+sp*e2[1], cp*e1[2]+sp*e2[2]], n, ca, sa);
       };
       // The Axis and Camera fields fall back to the light where they are
       // undefined (a face square to the axis, or facing the camera head-on).
@@ -2985,9 +2994,24 @@ function generate(cam, S, shadingBuffer){
         }
         if (Math.hypot(zr, zi) < CURV_MIN_CONF) return null;
         const phi = Math.atan2(zi, zr) / 2, cp = Math.cos(phi), sp = Math.sin(phi);
-        const u = [cp*e1[0]+sp*e2[0], cp*e1[1]+sp*e2[1], cp*e1[2]+sp*e2[2]];
-        const v = [u[1]*n[2]-u[2]*n[1], u[2]*n[0]-u[0]*n[2], u[0]*n[1]-u[1]*n[0]];   // u × n, as strokeDir turns
-        return [ct*u[0]+st*v[0], ct*u[1]+st*v[1], ct*u[2]+st*v[2]];
+        return turned([cp*e1[0]+sp*e2[0], cp*e1[1]+sp*e2[1], cp*e1[2]+sp*e2[2]], n, ct, st);
+      };
+      /* The Noise type's direction (plan §12) at world point w with normal n:
+         a vector of smooth 3D noise — valueNoise3 from the layer's Seed, a
+         second octave at twice the frequency and half the weight — fixed to
+         the object, one lattice cell the layer's Scale on paper (at the
+         model's depth, as pxPerWorldUnit measures it), laid into the tangent
+         plane and turned by Angle. Null where the vector stands nearly
+         square to the surface (under NOISE_MIN_LEN): the light field takes
+         over there. */
+      const noise = pass.type === 'noise' ? valueNoise3(Number.isFinite(pass.seed) ? pass.seed : 1) : null;
+      const noiseCell = (pass.scale > 0 ? pass.scale : 1) / pxPerWorldUnit;
+      const noiseDir = (w, n) => {
+        const x = w[0]/noiseCell, y = w[1]/noiseCell, z = w[2]/noiseCell;
+        const g = [0, 1, 2].map(c => noise(x, y, z, c) + 0.5*noise(2*x, 2*y, 2*z, c + 3));
+        const gn = g[0]*n[0] + g[1]*n[1] + g[2]*n[2];
+        const tx = g[0]-gn*n[0], ty = g[1]-gn*n[1], tz = g[2]-gn*n[2], l = Math.hypot(tx, ty, tz);
+        return l < NOISE_MIN_LEN ? null : turned([tx/l, ty/l, tz/l], n, ca, sa);
       };
       // The field's 3D direction at world point w on face f, whose corner
       // weights there are wts: over the normal interpolated from the corners.
@@ -3000,7 +3024,7 @@ function generate(cam, S, shadingBuffer){
         const nl = Math.hypot(nx, ny, nz);
         if (!(nl > 1e-12)) return null;
         const n = [nx/nl, ny/nl, nz/nl];
-        return (curv && curvDir(f, wts, n)) || dir3At(w, n, corners, wts);
+        return (curv && curvDir(f, wts, n)) || (noise && noiseDir(w, n)) || dir3At(w, n, corners, wts);
       };
       /* Past the horizon (skyFill) there is no ground point to read the field
          at, so the ground's direction is carried on through its vanishing
@@ -3113,9 +3137,9 @@ function generate(cam, S, shadingBuffer){
     return 1;
   };
 
-  /* 7.6 · flow (and curvature) — evenly spaced streamlines along a direction
-     field over the visible surface (docs/shading-types-plan.md §7; the
-     Curvature type's field is the surface's own, §12), traced in screen space
+  /* 7.6 · flow (and curvature, noise) — evenly spaced streamlines along a
+     direction field over the visible surface (docs/shading-types-plan.md §7;
+     the Curvature and Noise types' fields, §12), traced in screen space
      by streamlines.js with two callbacks from 7.55: the pass's probe, and
      joins, whether two probes lie on one surface patch. Every traced point
      is on the visible surface by construction, so hidden lines need no
@@ -3140,9 +3164,9 @@ function generate(cam, S, shadingBuffer){
      so converge on its vanishing point, and an evenly spaced tracer keeps
      such a fan apart only by ending lines: ragged gaps and density jumps
      (the user's choice, 2026-10-07, plan §11). */
-  // The Curvature type (plan §12) is Flow with its own field (curvDir, 7.55),
-  // traced and grounded the same way.
-  const flowPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'curvature');
+  // The Curvature and Noise types (plan §12) are Flow with their own fields
+  // (curvDir, noiseDir, 7.55), traced and grounded the same way.
+  const flowPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'curvature' || p.type === 'noise');
   if (flowPasses.length){
     const FLOW_D_TEST = 0.5;           // Jobard–Lefer's d_test: a line stops at half its separation from another
     const FLOW_SIMPLIFY_PX = 0.1;      // how far the posted polyline may stray from the traced one

@@ -116,7 +116,7 @@ const LIT_ONLY = { key:'tone', values:['lighting'] };
 const FIELD_OPTIONS = [{ value:'light', label:'Light' }, { value:'camera', label:'Camera' }, { value:'axis', label:'Axis' }];
 const AXIS_OPTIONS = [{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }];
 const CIRCLE_MARK = { key:'shape', values:['circle'] }, STROKE_MARK = { key:'shape', values:['stroke'] };
-// The streamline types' shared settings (Flow, Curvature): where the lines
+// The streamline types' shared settings (Flow, Curvature, Noise): where the lines
 // are traced, then everything after the field — its turn, spacing, tone,
 // line ends and seed.
 const TRACE_IN_SETTING = { key:'traceIn', label:'Trace in', kind:'select', def:'screen',
@@ -214,6 +214,17 @@ export const LAYER_TYPES = {
     TRACE_IN_SETTING,
     { key:'direction',  label:'Direction', kind:'select', def:'across',
       options:[{ value:'across', label:'Across' }, { value:'along', label:'Along' }] },
+    ...STREAMLINE_SETTINGS,
+  ]},
+  // Flow along smooth random noise (docs/shading-types-plan.md §12; the
+  // worker's valueNoise3 in random.js): organic swirls that ignore the
+  // model's form, fixed to the object so they turn with it. Scale is the
+  // size of the noise's features on paper; the Seed picks the pattern (and
+  // New seed each generate re-rolls it). Everything else is Flow's.
+  noise: { kind:'fill', name:'Noise', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    TRACE_IN_SETTING,
+    { key:'scale',      label:'Scale',       min:5,    max:100, step:1,    def:30,   unit:'mm', decimals:0 },
     ...STREAMLINE_SETTINGS,
   ]},
   // Dots whose spacing follows tone (docs/shading-types-plan.md §8; the
