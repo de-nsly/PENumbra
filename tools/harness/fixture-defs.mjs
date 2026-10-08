@@ -22,7 +22,9 @@
      on the surface with fixed seeds (the light field with lighting; the X
      axis field, uniform, at an angle, Stop at creases off); then two more
      Isolines layers along the other Directions (the light with lighting;
-     the camera, uniform, with an offset).
+     the camera, uniform, with an offset); then two Curvature layers with
+     fixed seeds (Across with lighting; Along, uniform, at an angle, Stop at
+     creases off).
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),
@@ -77,6 +79,12 @@ export function fixtureFillLayers(){
     // lighting, and the camera, uniform, with an offset.
     newFillLayer('isolines', 'f17', { on: true, field: 'light' }),
     newFillLayer('isolines', 'f18', { on: true, tone: 'uniform', field: 'camera', offset: 0.3, minSpacing: 1.5 }),
+    // Curvature (plan §12), each with a fixed seed: Across with lighting,
+    // and Along, uniform, turned by an angle, Stop at creases off. Both in
+    // screen mode: surface mode reads the same field (faceDir3), and its
+    // tracer is f15/f16's.
+    newFillLayer('curvature', 'f19', { on: true, seed: 1 }),
+    newFillLayer('curvature', 'f20', { on: true, tone: 'uniform', direction: 'along', angleDeg: 20, minSpacing: 1.5, creaseStop: false, seed: 7 }),
   ];
 }
 export const FIXTURE_FILL_IDS = fixtureFillLayers().map(L => L.id);

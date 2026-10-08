@@ -482,6 +482,46 @@
    "minSpacing": 1.5,
    "maxSpacing": 4,
    "threshold": 0.92
+  },
+  {
+   "id": "f19",
+   "type": "curvature",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "lighting",
+   "traceIn": "screen",
+   "direction": "across",
+   "angleDeg": 0,
+   "minSpacing": 0.8,
+   "maxSpacing": 5,
+   "threshold": 0.92,
+   "gamma": 1,
+   "minLength": 2,
+   "creaseStop": true,
+   "seed": 1,
+   "seedRandom": false
+  },
+  {
+   "id": "f20",
+   "type": "curvature",
+   "on": true,
+   "pen": "p5",
+   "dash": "solid",
+   "texture": [],
+   "tone": "uniform",
+   "traceIn": "screen",
+   "direction": "along",
+   "angleDeg": 20,
+   "minSpacing": 1.5,
+   "maxSpacing": 5,
+   "threshold": 0.92,
+   "gamma": 1,
+   "minLength": 2,
+   "creaseStop": false,
+   "seed": 7,
+   "seedRandom": false
   }
  ]
 }
