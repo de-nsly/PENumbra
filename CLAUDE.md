@@ -42,9 +42,9 @@ geometry `arcs`, dots filled with rings one pen width apart, so its solve reads 
 turn-aware tour through Stipple's points, geometry `paths`). All five planned types are done,
 and so is Phase 6 (§11: Flow's Trace in: Surface, `traceIn`, and Flow's ground as a straight hatch
 in both modes). Of Phase 7 (§12, more fields), the Isolines' Direction (Light / Camera / Axis) and
-their ground hatch and the **Curvature** fill type (`js/worker/curvature.js`) are done; the
-**Noise** fill type (`valueNoise3`, `random.js`) is built — the plan's §0 and §12 say where it
-stands. Curvature and Noise are Flow with their own field: Flow's code traces them.
+their ground hatch, and the **Curvature** (`js/worker/curvature.js`) and **Noise** (`valueNoise3`,
+`random.js`) fill types are done — nothing planned is open; the plan's §0 says what was skipped.
+Curvature and Noise are Flow with their own field: Flow's code traces them.
 
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
@@ -60,7 +60,8 @@ There is no lint or build step. Two checks:
    node tools/harness/verify-golden.mjs
    ```
    must end with `RESULT: all golden outputs identical`. It covers every layer the app draws (edges,
-   Curves, Hatch, Circles, Isolines, Flow, Stipple, Halftone, Scribble — the fill layers under seven shadow configurations,
+   Curves, Hatch, Circles, Isolines, Flow, Curvature, Noise, Stipple, Halftone, Scribble — the fill
+   layers under seven shadow configurations,
    Horizon included) on the built-in demo
    mesh, the committed fixtures in `tools/harness/fixtures/`, and `pen_files/arches.pen` (a local
    file, not in the repo; the run skips it when absent). Any refactor that is meant to be
@@ -200,7 +201,7 @@ selects, checkboxes, `showIf`), which also drives the row's controls and the wor
 from the type plus the layer's number among its type (`layerName`), never stored. The instance is the
 state; the Lines-tab rows (`layerEls`, `layer-rows.js`) are a view of it. `texture` is an ordered stack of
 filter entries typed by `TEXTURE_FILTERS`; an empty stack is no texture. Every layer applies its own —
-a type's `geometry` (`paths` for edge layers, Isolines, Flow and Scribble, `lines` hatch, `arcs` Circles and
+a type's `geometry` (`paths` for edge layers, Isolines, Flow, Curvature, Noise and Scribble, `lines` hatch, `arcs` Circles and
 Halftone, `dots` Stipple, which takes none) decides which filters it can hold; edge layers are chained into `{pts, closed}` pieces first (`silhouettePieces`/`contourPieces`/
 `creasePieces`, `chain.js`), see `docs/refactor-plan.md` §10. Order is the drawing-priority hierarchy:
 higher entries win ink-avoidance against lower ones, and the array is walked in reverse when painting so

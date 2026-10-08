@@ -15,12 +15,12 @@ plan's were.
 
 ## 0. Status and handoff — read this first
 
-**As of 2026-10-08 — Phase 6 done; Phase 7 in progress (the §12 note: Curvature done, Noise built).** Everything on `new-shading-types` is
-committed and `verify-golden` is identical. The user has browser-tested everything through Phase 6
-(Flow traced on the surface, Flow's ground as a straight hatch). Of **Phase 7 (§12)** the user asked
-for only the Isolines' light and camera directions so far, then for the Isolines to hatch the
-ground shadow as Flow does — both done, tested, with goldens. Nothing else in §12 is started. Propose before coding anything else there (§0.1: the user
-likes a proposal shown first, and names keys).
+**As of 2026-10-08 — Phases 6 and 7 done; nothing planned is open.** Everything on
+`new-shading-types` is committed and `verify-golden` is identical. The user has browser-tested
+everything, through Phase 7 (§12): the Isolines' Light / Camera directions and ground hatch, and two
+new Flow-based fill types, **Curvature** and **Noise**. The remaining §12 ideas were previewed and
+skipped (the Isolines fields) or left undecided (Flow's ink avoidance). Anything new: propose first
+(§0.1: the user likes a proposal shown first, and names keys).
 
 | | state |
 |---|---|
@@ -33,7 +33,7 @@ likes a proposal shown first, and names keys).
 | Phase 4 (§9) | **done** — **Halftone** (`halftone`), geometry `arcs`, rings one pen width apart (`penWidth`) |
 | Phase 5 (§10) | **done** — **Scribble** (`scribble`), geometry `paths`, a turn-aware tour through Stipple's points |
 | Phase 6 (§11) | **done** — Flow's **Trace in: Surface** (`traceIn`), and Flow's ground as a straight hatch in both modes |
-| Phase 7 (§12) | **in progress** — Isolines' Direction and ground hatch, and the **Curvature** type, done; the **Noise** type built, browser test next |
+| Phase 7 (§12) | **done** — the Isolines' Direction (Light / Camera) and ground hatch; the **Curvature** (`curvature`) and **Noise** (`noise`) fill types; the other fields skipped |
 
 Each done phase has a note at the head of its section saying what was built, how it differs from its
 spec, and how it was verified, with commit hashes. The spec text is kept below each note.
@@ -109,6 +109,9 @@ control id, or renaming one.**
     interpolated corner normals), `dirAt`.
   - `hardBetween(f, g)`: a hard edge between two faces (the Smoothing angle); `joinsFor` and the
     surface walk use it.
+  - The Curvature and Noise types are Flow with their own field: `curvDir` (from `curvatureOf()`,
+    cached on M) and `noiseDir`, tried in `faceDir3` before the light field; `turned` is the Angle
+    turn all three share. Their passes run through Flow's block (§7.6), ground hatch included.
   - `joinsFor(creaseStop)` → `joins(P, Q)`, the same-surface-patch test: surface, shell, depth
     continuity, hard crease. It is made for points at most about 2 px apart.
   - `surfaceAt(px, py)`, which surface is at a point.
@@ -126,7 +129,8 @@ control id, or renaming one.**
 - `poisson.js` (the Stipple sampler);
 - `halftone.js` (the Halftone grid, `dotRings`);
 - `scribble.js` (the Scribble tour, `scribbleTour`, and its spline, `strokePolyline`);
-- `random.js` (`seededRandom`, one generator per layer);
+- `curvature.js` (`curvatureField`, the Curvature type's per-corner directions and confidence);
+- `random.js` (`seededRandom`, one generator per layer; `valueNoise3`, the Noise type's field);
 - `geom-utils.js`, which has `packPaths` (the `paths` payload), `walkCircleSplit` (walks a ring
   against a point test) and `makeRingPiece` (the arc piece shape), both exported.
 
@@ -153,8 +157,8 @@ control id, or renaming one.**
   `fills` paths, dots and arcs pieces.
 - `fill-matrix.mjs`: 7 shadow configurations × 5 views, the element count per type.
 - `fixture-defs.mjs`: the fixture layers, Hatch and Circles plus `f5`–`f16` (Isolines, Flow,
-  Stipple, Halftone, Scribble, Flow traced on the surface) and `f17`/`f18` (Isolines along the
-  light and the camera). Next free fixture id: `f19`.
+  Stipple, Halftone, Scribble, Flow traced on the surface), `f17`/`f18` (Isolines along the light
+  and the camera), `f19`/`f20` (Curvature) and `f21`/`f22` (Noise). Next free fixture id: `f23`.
 
 ### 0.3 Phase 4 (Halftone) — done
 
@@ -1544,7 +1548,7 @@ This adds a **Trace in: screen / surface** setting to the Flow layer, using the 
 
 ## 12. Phase 7 — more fields
 
-**IN PROGRESS (2026-10-08).** The user asked for exactly two items for now: the Isolines' light and
+**DONE (2026-10-08) — see the end of this note for what was built and what was skipped.** The user asked for exactly two items for now: the Isolines' light and
 camera directions (the first bullet below). Built, browser-tested by the user ("all works well"),
 goldens `f17`/`f18` in `6faab86`:
 - **A `field` select on Isolines, labelled "Direction"**: Light / Camera / Axis (Flow's
@@ -1612,7 +1616,14 @@ scratch copy of the worker and rendered on demo, arches and knot (artifact
 - `layers.js`: `noise` with Tone, Trace in, Scale (5–100 mm, default 30 — 10 mm looked like
   brain coral on the demo and the knot), then the shared streamline settings.
 - `verify-golden` identical.
-- Next: the browser test, fixtures `f21`/`f22` and goldens, then a DONE note for Phase 7.
+- Browser-tested by the user ("all works as expected"); fixtures `f21` (defaults, lighting) and
+  `f22` (uniform, Scale 15 mm, Angle 30°, Stop at creases off), goldens `77f85d1` — all earlier
+  entries identical; a perturbed smoothstep in `valueNoise3` moved only them. **Noise is DONE.**
+
+**Phase 7 is DONE as far as the user wanted it (2026-10-08):** the Isolines' Direction (Light /
+Camera) and ground hatch, and the Curvature and Noise fill types. The Isolines fields below
+(distance, view depth, isophotes) were skipped by the user after the previews; Flow's ink
+avoidance was previewed but not decided — don't build it without asking.
 
 - **Isolines:**
   - an axis taken from the light direction or the view direction;
