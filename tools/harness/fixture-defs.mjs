@@ -5,27 +5,30 @@
    injects layers into can never drift apart. See
    docs/shading-types-plan.md §4.2.
 
-   fixtureFillLayers() — the fill layers every fill fixture solves: two
-     hatch layers at the default angles/thresholds, a third past 180° with
-     its own spacing (the range the version-1 migration relies on), Circles
-     at the page centre, and a second Circles layer off-centre with its own
-     spacing, so two circles passes solve in one generate; then one Hatch
-     and one Circles layer with Tone: uniform; then two Isolines layers
-     (the default vertical axis with lighting; X, uniform, with an offset);
-     then two Flow layers with fixed seeds (the light field with lighting;
-     the camera field, uniform, at an angle); then two Stipple layers with
-     fixed seeds (circle marks with lighting; strokes along the camera
-     field, uniform); then two Halftone layers (the defaults with
-     lighting; a coarser grid, uniform, off-centre and turned); then two
-     Scribble layers with fixed seeds (the defaults with lighting;
-     uniform, Turn 0, straight, a longer jump); then two Flow layers traced
-     on the surface with fixed seeds (the light field with lighting; the X
-     axis field, uniform, at an angle, Stop at creases off); then two more
-     Isolines layers along the other Directions (the light with lighting;
-     the camera, uniform, with an offset); then two Curvature layers with
-     fixed seeds (Across with lighting; Along, uniform, at an angle, Stop at
-     creases off); then two Noise layers with fixed seeds (the defaults with
-     lighting; a finer Scale, uniform, at an angle, Stop at creases off).
+   fixtureFillLayers() — the fill layers every fill fixture solves, in this
+     order (every random type with a fixed seed):
+       Hatch    two at the default angles/thresholds, a third past 180° with
+                its own spacing (the range the version-1 migration relies on)
+       Circles  one at the page centre, a second off-centre with its own
+                spacing, so two circles passes solve in one generate
+       uniform  one Hatch and one Circles layer with Tone: uniform
+       Isolines the default vertical axis with lighting; X, uniform, offset
+       Flow     the light field with lighting; the camera field, uniform,
+                at an angle
+       Stipple  circle marks with lighting; strokes along the camera field,
+                uniform
+       Halftone the defaults with lighting; a coarser grid, uniform,
+                off-centre and turned
+       Scribble the defaults with lighting; uniform, Turn 0, straight, a
+                longer jump
+       Flow traced on the surface: the light field with lighting; the X
+                axis field, uniform, at an angle, Stop at creases off
+       Isolines along the light with lighting; along the camera, uniform,
+                with an offset
+       Curvature Across with lighting; Along, uniform, at an angle, Stop at
+                creases off
+       Noise    the defaults with lighting; a finer Scale, uniform, at an
+                angle, Stop at creases off
    curvesObj() — the demo mesh (torus on a pedestal, built exactly as the
      worker's demoSoup builds it) as OBJ text, plus `l` polylines for the
      Curves layers: a helix lying on the torus surface (Surface tolerance),

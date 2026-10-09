@@ -1,6 +1,6 @@
 /* ================================================================
    panel-controls.js — control panel wiring
-   Preset-slider helpers (shadow budget / hatch cap ladders),
+   Preset-slider helpers (shadow budget / Fill cap ladders),
    staleness tracking (markStale/scheduleAuto/clearStale),
    gatherSettings() (reads every control into a plain settings
    object for the worker), the Generate/Auto-generate buttons, and
@@ -40,7 +40,7 @@ export function refreshValLabel(el){
    dispatched, so every existing side effect (regenerate, live 3D update,
    scene dirtying, etc) fires exactly as if the slider itself had been
    dragged — nothing about that pipeline needed to change.
-   Deliberately excluded: Hatch cap and Shadow budget. Their slider value
+   Deliberately excluded: Fill cap and Shadow budget. Their slider value
    is an INDEX into an 8-entry preset list, not a continuous number, and an
    8-position ladder doesn't really have the "hard to land on an exact
    value" problem this feature exists to solve.
@@ -166,14 +166,16 @@ function clearStale(){
 }
 
 /* The worker's fill passes: one descriptor per enabled fill layer, in layer
-   order (the hatch cap is shared across hatch passes, so order matters).
+   order (the Fill cap's Hatch count is shared across Hatch passes, so order
+   matters), e.g.
      hatch   { id, type, tone, angleDeg, minS, maxS, thr }
      circles { id, type, tone, minS, maxS, thr, centerX, centerY }   (centre in worker px)
+   — every type's is listed at the top of generate() (js/worker/solver.js).
    Built from the type's settings schema (layers.js), one field per setting,
    in schema order: its `pass` name or its own key — plus penW, the layer's
    pen width in worker px, for a type marked penWidth. Every value is the
-   layer's own; nothing is shared between passes except the segment cap.
-   - Spacing is authored in mm (`unit:'mm'`) and converted here.
+   layer's own; nothing is shared between passes except the Fill cap.
+   - Lengths are authored in mm (`unit:'mm'`) and converted here.
    - A `paperHalf` centre is set as an offset from the page centre and the
      solver wants it in its own pixel space.
    - thr, a `soft` setting (the layer's "below" threshold): Soft shadows off
@@ -375,10 +377,11 @@ export function syncLineLayerUI(){
   $('creaseDegCtl').classList.toggle('ctlDisabled', !creaseOn);
   $('curveSurfTolCtl').classList.toggle('ctlDisabled', !(isLayerOn('kv') || isLayerOn('kh')));
 }
-// A fill layer's page centre (its paperHalf settings — Circles' Center X/Y)
-// is an offset from the page's own center, so the natural range is exactly
-// half the page in each direction: reaching a slider's max/min lands exactly
-// on the page edge, never beyond it. When the page size or orientation
+// A fill layer's page centre (its paperHalf settings — Circles' and
+// Halftone's Center X/Y) is an offset from the page's own center, so the
+// natural range is exactly half the page in each direction: reaching a
+// slider's max/min lands exactly on the page edge, never beyond it. When
+// the page size or orientation
 // actually changes, each centre is reapplied as a fraction of the page's
 // half-width/half-height (tracked via the last-seen paperW/paperH below), so
 // a point 30% of the way to the edge stays 30% of the way to the edge on the

@@ -205,13 +205,13 @@ export function applyLayerStyle(id){
    below the whole list, and the selected layer's is the one shown — so
    the settings always appear in the same place, whichever block was
    clicked. Clicking the selected row again deselects it and the panel
-   goes away. The centre gizmo (for a type with a page centre — Circles)
-   follows the selected layer, and so
-   does the Texture tab's layer picker (one way — see selectFill).
+   goes away. The centre gizmo (for a type with a page centre — Circles,
+   Halftone) follows the selected layer, and so does the Texture tab's
+   layer picker (one way — see selectFill).
    Fill rows can be dragged to reorder among themselves; edge rows keep
    the fixed hierarchy above them. Order is drawing priority and, for the
-   hatch passes, the order the shared segment cap runs out in, so a
-   reorder re-solves. */
+   Hatch passes, the order the shared Fill cap runs out in, so a reorder
+   re-solves. */
 let selectedFillId = null;
 export function selectedFillLayerId(){ return selectedFillId; }
 /* The one place the selection is written — a click, an add, a duplicate or

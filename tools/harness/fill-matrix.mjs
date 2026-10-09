@@ -4,9 +4,9 @@
    sweep.mjs covers the edge layers from 28 views at one scene's own
    settings; the fill layers' output instead turns on the SHADOW settings,
    so this solves a scene under a fixed matrix of shadow configurations
-   (Flat shading — the harness has no WebGL buffer) at four views, and
+   (Flat shading — the harness has no WebGL buffer) at five views, and
    fingerprints every fill layer: the emitted path data's hash, its
-   element count (hatch segments / circle arcs), drawn length and
+   element count (hatch segments, arcs, polylines or marks), drawn length and
    coverage — the same record sweep.mjs writes, in the same file shape,
    so `sweep.mjs --diff` compares two of them. See
    docs/shading-types-plan.md §4.3.
@@ -72,7 +72,8 @@ const views = [{ name: 'scene', theta: app.orbit.theta, phi: app.orbit.phi,
 
 // A layer's element count: hatch segments from the worker, circle arcs as
 // pieces (Circles, or an `arcs` payload — Halftone), a `paths` payload
-// (Isolines, Flow) as polylines, a `dots` payload (Stipple) as marks.
+// (the Isolines, the Flow types, Scribble) as polylines, a `dots` payload
+// (Stipple) as marks.
 const elements = (m, k) => (m.circlePatternSegs && m.circlePatternSegs[k]) ? m.circlePatternSegs[k].length
   : (m.fills && m.fills[k] && m.fills[k].pieces) ? m.fills[k].pieces.length
   : (m.fills && m.fills[k] && m.fills[k].starts) ? m.fills[k].starts.length

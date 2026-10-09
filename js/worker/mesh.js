@@ -88,7 +88,7 @@ export function computeCornerNormals(nv, nt, tri, pos, fn, ea, eb, et0, et1, ean
 const DEFAULT_HARD_EDGE_DEG = 30;
 // hardEdgeDeg: the Smooth shading angle the corner normals are grouped by,
 // kept on M (M.hardEdgeDeg) so whatever else needs "is this edge hard?" —
-// Flow's Stop at creases — answers it exactly as the shading does.
+// the fill types' Stop at creases — answers it exactly as the shading does.
 export function buildMesh(input, hardEdgeDeg){
   if (!Number.isFinite(hardEdgeDeg)) hardEdgeDeg = DEFAULT_HARD_EDGE_DEG;
   const soup = input.soup;
@@ -288,8 +288,9 @@ export function buildMesh(input, hardEdgeDeg){
   // is the face across edge j (tri[t*3+j] → tri[t*3+(j+1)%3]), or -1 across
   // a boundary or non-manifold edge — the same two-faces-only rule as
   // faceAdjList, which knows a face's neighbours but not which edge each is
-  // across. Read by the isoline chaining (isolines.js), which walks a level
-  // from face to face through the edge it crosses.
+  // across. Read by the isoline chaining (isolines.js) and Flow traced on
+  // the surface (streamlines.js), which walk from face to face through the
+  // edge they cross.
   const faceNbr = new Int32Array(nt * 3).fill(-1);
   const localEdge = (t, a, b) => {
     for (let j = 0; j < 3; j++){

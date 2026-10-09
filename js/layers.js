@@ -29,10 +29,10 @@
               layers alike.
      fill settings  every solve setting of a fill layer, one field per
               entry in its type's `settings` schema: tone (every fill
-              type), angleDeg (hatch, flow), minSpacing/maxSpacing (mm),
-              threshold, centerX/centerY (circles, mm from the page
-              centre), and each newer type's own (axis, offset, field,
-              gamma, seed, …). Nothing is shared between instances.
+              type), minSpacing/maxSpacing (mm), threshold, angleDeg (most
+              types), centerX/centerY (Circles, Halftone: mm from the page
+              centre), and each type's own (axis, offset, field, gamma,
+              seed, …). Nothing is shared between instances.
 
    Names are derived, never stored: a fill layer is its type's name plus
    its number among the layers of that type (layerName) — "Hatch 1",
@@ -49,9 +49,10 @@
    (chain.js): 'silhouette' (silhouettePieces), 'contour' (contourPieces, by
    the worker's run identity), 'crease' (creasePieces).
    geometry — what a layer's pieces are, which decides which texture
-   filters apply: 'paths' (an edge layer's chained polylines, open or
-   closed), 'lines' (hatch strokes), 'arcs' (circle pieces) or 'dots'
-   (Stipple's marks, which no filter takes).
+   filters apply: 'paths' (polylines, open or closed: an edge layer's
+   chained segments, or the Isolines', Flow types' and Scribble's own),
+   'lines' (Hatch's strokes), 'arcs' (circle pieces: Circles, Halftone) or
+   'dots' (Stipple's marks, which no filter takes).
    host — the container in index.html the row is appended to; the edge
    layers are split across three so each group's solve settings can sit
    directly under the rows they affect.
@@ -111,12 +112,30 @@
 const TONE_SETTING = { key:'tone', label:'Tone', kind:'select', def:'lighting',
   options:[{ value:'lighting', label:'Lighting' }, { value:'uniform', label:'Uniform' }] };
 const LIT_ONLY = { key:'tone', values:['lighting'] };
-// The direction fields a stroke can follow (Flow, Stipple's strokes) and the
-// CAD axis letters (Isolines, the Axis field).
+// Settings several fill types share, word for word. "Below": brightness
+// under it takes ink (zeroed while Soft shadows is off). Gamma: how spacing
+// (or a dot's size) follows brightness under it. Stop at creases: marks and
+// lines end at a hard edge (the Smoothing angle). Seed: the pattern a random
+// type draws, re-rolled each generate while its checkbox is ticked.
+const BELOW_SETTING = { key:'threshold', label:'Below', min:0.01, max:1, step:0.01, def:0.92, unit:'', decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY };
+const GAMMA_SETTING = { key:'gamma', label:'Gamma', min:0.2, max:5, step:0.1, def:1, unit:'', decimals:1, showIf:LIT_ONLY };
+const CREASE_STOP_SETTING = { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true };
+const SEED_SETTINGS = [
+  { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
+  { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+];
+// A page centre (Circles, Halftone): mm from the page's own centre, the
+// pair the centre gizmo drags (layerCentreKeys).
+const CENTRE_SETTINGS = [
+  { key:'centerX',    label:'Center X',    paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
+  { key:'centerY',    label:'Center Y',    paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
+];
+// The direction fields a stroke can follow (Flow, Stipple's strokes; the
+// Isolines' Direction) and the CAD axis letters (the Axis field).
 const FIELD_OPTIONS = [{ value:'light', label:'Light' }, { value:'camera', label:'Camera' }, { value:'axis', label:'Axis' }];
 const AXIS_OPTIONS = [{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }];
 const CIRCLE_MARK = { key:'shape', values:['circle'] }, STROKE_MARK = { key:'shape', values:['stroke'] };
-// The streamline types' shared settings (Flow, Curvature, Noise): where the lines
+// The Flow types' shared settings (Flow, Curvature, Noise): where the lines
 // are traced, then everything after the field — its turn, spacing, tone,
 // line ends and seed.
 const TRACE_IN_SETTING = { key:'traceIn', label:'Trace in', kind:'select', def:'screen',
@@ -125,12 +144,11 @@ const STREAMLINE_SETTINGS = [
   { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:0,    unit:'°',  decimals:0 },
   { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.8,  unit:'mm', decimals:1, pass:'minS' },
   { key:'maxSpacing', label:'Max spacing', min:1,    max:20,  step:0.5,  def:5,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
-  { key:'threshold',  label:'Below',       min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
-  { key:'gamma',      label:'Gamma',       min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
+  BELOW_SETTING,
+  GAMMA_SETTING,
   { key:'minLength',  label:'Min length',  min:0,    max:20,  step:0.5,  def:2,    unit:'mm', decimals:1 },
-  { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
-  { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
-  { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+  CREASE_STOP_SETTING,
+  ...SEED_SETTINGS,
 ];
 export const LAYER_TYPES = {
   so: { kind:'edge', name:'Silhouette',            chain:'silhouette', geometry:'paths', host:'edgeRowsSil' },
@@ -155,15 +173,14 @@ export const LAYER_TYPES = {
     { key:'angleDeg',   label:'Angle',       min:0,   max:360, step:1,    def:45,   unit:'°',  decimals:0 },
     { key:'minSpacing', label:'Min spacing', min:0.1, max:5,   step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
     { key:'maxSpacing', label:'Max spacing', min:1,   max:20,  step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
-    { key:'threshold',  label:'Below',       min:0.01, max:1,  step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
+    BELOW_SETTING,
   ]},
   circles: { kind:'fill', name:'Circles', geometry:'arcs', host:'fillRows', pen:'p5', thrFallback:0.92, settings:[
     TONE_SETTING,
     { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
     { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
-    { key:'threshold',  label:'Below',       min:0.01, max:1, step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
-    { key:'centerX',    label:'Center X',    paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
-    { key:'centerY',    label:'Center Y',    paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
+    BELOW_SETTING,
+    ...CENTRE_SETTINGS,
   ]},
   // Level lines on the surface — parallel slices, like height lines
   // (docs/shading-types-plan.md §6; the worker's isolines.js), stacked along
@@ -181,7 +198,7 @@ export const LAYER_TYPES = {
     { key:'offset',     label:'Offset',      min:0,   max:1,  step:0.01, def:0,    unit:'',   decimals:2 },
     { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
     { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:4,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
-    { key:'threshold',  label:'Below',       min:0.01, max:1, step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
+    BELOW_SETTING,
   ]},
   // Evenly spaced streamlines along a direction field on the surface
   // (docs/shading-types-plan.md §7; the worker's streamlines.js). The field
@@ -239,8 +256,8 @@ export const LAYER_TYPES = {
     TONE_SETTING,
     { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.6,  unit:'mm', decimals:1, pass:'minS' },
     { key:'maxSpacing', label:'Max spacing', min:0.5,  max:10,  step:0.1,  def:3,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
-    { key:'threshold',  label:'Below',       min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
-    { key:'gamma',      label:'Gamma',       min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
+    BELOW_SETTING,
+    GAMMA_SETTING,
     { key:'shape',      label:'Mark', kind:'select', def:'circle',
       options:[{ value:'circle', label:'Circle' }, { value:'stroke', label:'Stroke' }] },
     { key:'radius',     label:'Radius',      min:0.05, max:2,   step:0.05, def:0.15, unit:'mm', decimals:2, showIf:CIRCLE_MARK },
@@ -254,9 +271,8 @@ export const LAYER_TYPES = {
       showIf:[STROKE_MARK, { key:'strokeDir', values:['field'] }, { key:'field', values:['axis'] }] },
     { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:45,   unit:'°',  decimals:0,
       showIf:[STROKE_MARK, { key:'strokeDir', values:['fixed', 'field'] }] },
-    { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
-    { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
-    { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+    CREASE_STOP_SETTING,
+    ...SEED_SETTINGS,
   ]},
   // A rotated grid of dots whose size follows tone (docs/shading-types-plan.md
   // §9; the worker's halftone.js). A dot's area is its share of the largest
@@ -271,11 +287,10 @@ export const LAYER_TYPES = {
     { key:'pitch',      label:'Grid spacing', min:0.5,  max:10,  step:0.1,  def:2,    unit:'mm', decimals:1 },
     { key:'angleDeg',   label:'Angle',        min:0,    max:90,  step:1,    def:45,   unit:'°',  decimals:0 },
     { key:'maxDot',     label:'Max dot',      min:0.3,  max:0.75, step:0.01, def:0.5, unit:'',   decimals:2 },
-    { key:'threshold',  label:'Below',        min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
-    { key:'gamma',      label:'Gamma',        min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
-    { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
-    { key:'centerX',    label:'Center X',     paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
-    { key:'centerY',    label:'Center Y',     paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
+    BELOW_SETTING,
+    GAMMA_SETTING,
+    CREASE_STOP_SETTING,
+    ...CENTRE_SETTINGS,
   ]},
   // Strokes that wander through Stipple's points (docs/shading-types-plan.md
   // §10; the worker's scribble.js): the points follow tone exactly as a
@@ -288,14 +303,13 @@ export const LAYER_TYPES = {
     TONE_SETTING,
     { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.6,  unit:'mm', decimals:1, pass:'minS' },
     { key:'maxSpacing', label:'Max spacing', min:0.5,  max:10,  step:0.1,  def:3,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
-    { key:'threshold',  label:'Below',       min:0.01, max:1,   step:0.01, def:0.92, unit:'',   decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY },
-    { key:'gamma',      label:'Gamma',       min:0.2,  max:5,   step:0.1,  def:1,    unit:'',   decimals:1, showIf:LIT_ONLY },
+    BELOW_SETTING,
+    GAMMA_SETTING,
     { key:'maxJump',    label:'Max jump',    min:1,    max:10,  step:0.1,  def:2.5,  unit:'×',  decimals:1 },
     { key:'turn',       label:'Turn',        min:0,    max:4,   step:0.1,  def:1,    unit:'',   decimals:1 },
     { key:'smooth',     label:'Smooth', kind:'checkbox', def:true },
-    { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true },
-    { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
-    { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+    CREASE_STOP_SETTING,
+    ...SEED_SETTINGS,
   ]},
 };
 export const FILL_TYPES = Object.keys(LAYER_TYPES).filter(t => LAYER_TYPES[t].kind === 'fill');

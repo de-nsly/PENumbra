@@ -5,9 +5,10 @@
    `d` tokens. Pure (no DOM, no module state), so renderResult and
    tools/harness/svg.mjs call the very same code — the harness renders a
    layer exactly as the app does, rather than keeping its own copy.
-   Arcs (Circles), the decoder for the `paths` payload the new fill types
-   post in the result's `fills` (docs/shading-types-plan.md §5.4), and the
-   `dots` payload's marks (Stipple).
+   Arcs (Circles, Halftone), the decoder for the `paths` payload the fill
+   types after Hatch and Circles post in the result's `fills`
+   (docs/shading-types-plan.md §5.4), and the `dots` payload's marks
+   (Stipple).
    ================================================================ */
 import { appendTexturedPolylinesD, applyTextureStack, arcToBezierSegments } from './hatch-texture.js';
 import { appendPolylineD } from './chain.js';

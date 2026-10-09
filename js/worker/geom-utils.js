@@ -5,8 +5,8 @@
    shadow map, screen->world face recovery, circle/ring pattern
    walking, and shading-buffer sampling. makeLightBasis is internal to
    buildShadowMap and not used anywhere else; walkCircleSplit walks a ring
-   for buildPatternSegsFromTest (and clips Stipple's circle marks), which
-   shares makeRingPiece with
+   for buildPatternSegsFromTest (and clips Stipple's and Halftone's rings),
+   which shares makeRingPiece with
    mergeRingPieces (the pass that rejoins one ring's arcs after the
    ground and model-surface walks each reported their own half).
    ================================================================ */
@@ -410,7 +410,7 @@ export function mergeRingPieces(pieces, tolPx){
 // Polylines ({ pts: [[x, y], …], closed }) → the result's `paths` payload
 // (docs/shading-types-plan.md §5.4): x,y pairs, each path's first point
 // index, one closed flag each. Shared by every fill type that posts paths
-// (Isolines, Flow).
+// (the Isolines, the Flow types, Scribble).
 export function packPaths(polys){
   let n = 0;
   for (const p of polys) n += p.pts.length;

@@ -17,11 +17,10 @@
    A Circles layer (m.circlePatternSegs) goes through fill-emit.js's
    appendArcLayerD — the function renderResult calls — with an empty
    texture stack, and so does an `arcs` payload in m.fills (Halftone's
-   `pieces`); a newer fill type's `paths` payload (m.fills) through
-   pathsFromPayload + appendPolylineD, the same pair, and a `dots` payload
-   (Stipple) through appendDotsD; a Hatch layer's
-   segments come out one subpath each, which is what renderResult writes
-   for an empty stack too.
+   `pieces`); a `paths` payload (m.fills) through pathsFromPayload +
+   appendPolylineD, the same pair, and a `dots` payload (Stipple) through
+   appendDotsD; a Hatch layer's segments come out one subpath each, which
+   is what renderResult writes for an empty stack too.
    ================================================================ */
 import './app-env.mjs';   // first: the app modules need its globals at import time
 import {
@@ -60,9 +59,9 @@ export function layerPathD(m, key, { mmToPx = 1, mode = 'chained' } = {}){
     return d.join(' ');
   }
   if (fill && fill.pts){
-    // A newer fill type's `paths` payload (Isolines): already whole
-    // polylines from the worker, emitted one subpath each as renderResult
-    // does for an empty texture stack. No 'raw' form either.
+    // A `paths` payload (the Isolines, the Flow types, Scribble): already
+    // whole polylines from the worker, emitted one subpath each as
+    // renderResult does for an empty texture stack. No 'raw' form either.
     const d = [];
     for (const { pts, closed } of pathsFromPayload(fill)) appendPolylineD(d, pts, closed, null);
     return d.join(' ');

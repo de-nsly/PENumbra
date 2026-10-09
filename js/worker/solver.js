@@ -15,7 +15,7 @@ import { curvatureField } from './curvature.js';
 import { poissonDots } from './poisson.js';
 import { halftoneDots } from './halftone.js';
 import { scribbleTour, strokePolyline } from './scribble.js';
-import { seededRandom, valueNoise3 } from './random.js';
+import { seededRandom, seedGrid, valueNoise3 } from './random.js';
 /* Occlusion depth bias. The bias has exactly two legitimate jobs: absorb
    floating-point noise, and keep a surface from occluding edges that lie ON
    that surface (crease/silhouette edges vs. their fan-neighbor faces, or
@@ -177,17 +177,16 @@ function generate(cam, S, shadingBuffer){
     flipBufferRowsY(shadingBuffer.pixels, W, H);
     shadingBuf = shadingBuffer;
   }
-  // Smooth Shading: Hatch and Circles (model-surface rings) density is
-  // driven entirely by this captured buffer, which already encodes
-  // max(0,N·L)·shadowFactor per pixel. Flat Shading uses the per-face
-  // `bright` scalar below instead and never touches the buffer; Circles'
-  // ground-ring set doesn't either.
+  // Smooth Shading: every fill layer's tone on the model is driven entirely
+  // by this captured buffer, which already encodes max(0,N·L)·shadowFactor
+  // per pixel. Flat Shading uses the per-face `bright` scalar below instead
+  // and never touches the buffer; the ground fills don't either.
   const smoothH = !!S.smoothShading;
   const useShadingBuf = smoothH && !!shadingBuf;
   if (smoothH && !shadingBuf){
     // There is no analytic fallback — surfaced as an error rather than
-    // silently producing no hatching/circles.
-    post({ type:'error', msg:'Smooth Shading needs a captured shading buffer for Hatch/Circles, but none arrived this generate.' });
+    // silently producing no fill on the model.
+    post({ type:'error', msg:'Smooth Shading needs a captured shading buffer for the fill layers, but none arrived this generate.' });
   }
   // Cast shadows on with Soft shadows off: gatherSettings zeroes every
   // "below" threshold when Soft shadows is off, and in buffer mode a zero
@@ -198,31 +197,56 @@ function generate(cam, S, shadingBuffer){
   // on thr===0, which a deliberately low slider could also produce.
   const SHADOW_ONLY_THR = 0.01;
   const castOnly = !!(S.shadow && S.shadow.on) && !S.hatch.softShadowsOn;
-  // Fill passes — one descriptor per enabled fill layer, in layer order (see
-  // fillPasses in js/panel-controls.js): hatch {id, type, tone, angleDeg,
-  // minS, maxS, thr}, circles {id, type, tone, minS, maxS, thr, centerX,
-  // centerY}, isolines {id, type, tone, field, axis, offset, minS, maxS,
-  // thr}, flow {id, type, tone, traceIn, field, axis, angleDeg, minS, maxS,
-  // thr, gamma, minLength, creaseStop, seed, seedRandom}, curvature {as
-  // flow, with direction ('across' | 'along') instead of field and axis},
-  // noise {as flow, with scale (px, one noise lattice cell) instead},
-  // stipple {id, type, tone, minS, maxS, thr, gamma, shape, radius, length,
-  // strokeDir, field, axis, angleDeg, creaseStop, seed, seedRandom},
-  // halftone {id, type, tone, pitch,
-  // angleDeg, maxDot, thr, gamma, creaseStop, centerX, centerY, penW (the
-  // pen's width, worker px)}, scribble {id, type, tone, minS, maxS, thr,
-  // gamma, maxJump, turn, smooth, creaseStop, seed, seedRandom}. A missing
-  // tone (a settings blob from before it) reads as 'lighting'.
-  // Every setting is the layer's own; groups, hatchCarrier,
-  // circlePatternSegs and fills in the result are keyed by these ids.
+  /* Fill passes — one descriptor per enabled fill layer, in layer order (see
+     fillPasses in js/panel-controls.js), every setting the layer's own:
+       hatch     {id, type, tone, angleDeg, minS, maxS, thr}
+       circles   {id, type, tone, minS, maxS, thr, centerX, centerY}
+       isolines  {id, type, tone, field, axis, offset, minS, maxS, thr}
+       flow      {id, type, tone, traceIn, field, axis, angleDeg, minS, maxS,
+                  thr, gamma, minLength, creaseStop, seed, seedRandom}
+       curvature as flow, with direction ('across' | 'along') instead of
+                  field and axis
+       noise     as flow, with scale (px, one noise lattice cell) instead
+       stipple   {id, type, tone, minS, maxS, thr, gamma, shape, radius,
+                  length, strokeDir, field, axis, angleDeg, creaseStop, seed,
+                  seedRandom}
+       halftone  {id, type, tone, pitch, angleDeg, maxDot, thr, gamma,
+                  creaseStop, centerX, centerY, penW (the pen's width, px)}
+       scribble  {id, type, tone, minS, maxS, thr, gamma, maxJump, turn,
+                  smooth, creaseStop, seed, seedRandom}
+     A missing tone (a settings blob from before it) reads as 'lighting'.
+     groups, hatchCarrier, circlePatternSegs and fills in the result are
+     keyed by these ids. */
   const fillPasses = Array.isArray(S.passes) ? S.passes : legacyFillPasses(S);
   const hatchPasses = fillPasses.filter(p => p.type === 'hatch');
   const circlesPasses = fillPasses.filter(p => p.type === 'circles');
-  // The passes that fill the ground shadow by sampling the ground plane
-  // point by point (groundProbe): Circles' ground ring set, Stipple,
-  // Halftone and Scribble. Hatch, the Isolines and Flow clip straight lines
-  // against the exact ground shadow instead (GS, 1.5).
-  const groundSampling = fillPasses.some(p => p.type === 'circles' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
+  const isolinesPasses = fillPasses.filter(p => p.type === 'isolines');
+  // Flow, and the types that are Flow with a field of their own (Curvature
+  // and Noise, plan §12): all traced by 7.6.
+  const flowPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'curvature' || p.type === 'noise');
+  const stipplePasses = fillPasses.filter(p => p.type === 'stipple');
+  const halftonePasses = fillPasses.filter(p => p.type === 'halftone');
+  const scribblePasses = fillPasses.filter(p => p.type === 'scribble');
+  // How each fills the ground shadow (Ground shadow on). Sampling the ground
+  // plane point by point (groundProbe, 6.95): Circles' ground ring set,
+  // Stipple, Halftone and Scribble. Along straight lines clipped against the
+  // exact ground shadow (GS, 1.5; groundLines, 6.96): Hatch, the Isolines and
+  // the Flow types.
+  const groundSampling = !!(circlesPasses.length || stipplePasses.length || halftonePasses.length || scribblePasses.length);
+  const groundLined = !!(hatchPasses.length || isolinesPasses.length || flowPasses.length);
+  // A pass's Min/Max spacing as the solve uses them: Min at least a pixel,
+  // Max at least half a pixel past it.
+  const spacingOf = pass => {
+    const minS = Math.max(1, pass.minS);
+    return [minS, Math.max(minS+0.5, pass.maxS)];
+  };
+  // A random type's Seed (1 for a settings blob without one).
+  const seedOf = pass => Number.isFinite(pass.seed) ? pass.seed : 1;
+  // A pass's "Below" threshold as the solve uses it (gatherSettings zeroes
+  // it while Soft shadows is off): SHADOW_ONLY_THR in cast-shadow-only mode,
+  // which automates the "set every below slider to 0.01" manual trick now
+  // that buffer mode tests one combined threshold.
+  const thrOf = pass => castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);
   // depth key, affine in screen space, bigger = closer:
   //   perspective → 1/dist   ·   orthographic → view-space z (negative dist)
   const { nv, nt, tri } = M;
@@ -286,9 +310,10 @@ function generate(cam, S, shadingBuffer){
       pos = rp; fn = rf; curvePos = rcp;
     }
   }
-  /* The corner normals (M.cn), rotated like fn — but only Flow reads them,
-     so they're rotated on first use and cached with the other rotated
-     copies. The cache entry remembers which M.cn it was rotated from:
+  /* The corner normals (M.cn), rotated like fn — but only the direction
+     fields read them (7.55, and the Curvature type's estimate), so they're
+     rotated on first use and cached with the other rotated copies. The
+     cache entry remembers which M.cn it was rotated from:
      recomputeSmoothAngle replaces M.cn without touching the rotation. */
   const cornerNormals = () => {
     if (!rotated) return M.cn;
@@ -332,6 +357,10 @@ function generate(cam, S, shadingBuffer){
   };
   const projectWorld = (x, y, z) => projView(                     // ...and a world point
     V[0]*x+V[4]*y+V[8]*z+V[12], V[1]*x+V[5]*y+V[9]*z+V[13], V[2]*x+V[6]*y+V[10]*z+V[14]);
+  // The view's back axis in world space, unit, toward the eye: the Isolines'
+  // Camera direction (7.5) and the Camera field in orthographic (7.55).
+  const backL = Math.hypot(V[2], V[6], V[10]) || 1;
+  const viewBack = [V[2]/backL, V[6]/backL, V[10]/backL];
 
   /* 1.2 · zoom-independent line-matching tolerance for this view.
      dedupCollinear/subtractCovered use DEDUP_OFF_TOL/DEDUP_GAP_TOL to decide
@@ -399,29 +428,38 @@ function generate(cam, S, shadingBuffer){
      light rays onto the plane. We project every relevant triangle onto the
      plane and then to the screen once, keeping a flat list of 2D screen
      triangles plus the plane's screen-space depth equation (1/z is affine in
-     screen space over a plane). The hatch stage clips each carrier against
-     these triangles and unions the 1D intervals (groundLines, 6.96, which
-     Flow's and the Isolines' grounds share) — exact shadow boundaries, zero
-     shadow-map tests, no budget. The plane itself remains structurally invisible: no
-     edges, no camera occlusion, no lit hatch. gy is the plane's height.
+     screen space over a plane). The groundLined passes' lines are clipped
+     against these triangles and the 1D intervals unioned (groundLines,
+     6.96) — exact shadow boundaries, zero shadow-map tests, no budget. The
+     plane itself remains structurally invisible: no edges, no camera
+     occlusion, no lit hatch.
      For watertight meshes the light-facing subset of triangles already covers
      the footprint; otherwise all triangles are used (their union is the exact
      footprint for ANY mesh, since every blocked ray passes through some
      triangle). GS stays null — disabling the feature — when the light is at or
      below the horizon (nothing can land on the plane) or when a projected
      point falls behind the camera's near plane (extreme perspective). */
+  // The ground plane's height (Ground shadow on): the TRUE lowest vertex of
+  // the (already rotated — see step 0.5) geometry, scanned directly, not the
+  // rotated bounding box, whose corners overshoot the real footprint — the
+  // viewport's catcher plane does the same scan (rotatedMeshMinY,
+  // viewport3d.js) — lowered by the Ground offset. Scanned once, on first
+  // use: the analytic shadow here and the ground probe (6.95) both stand on it.
+  let groundY = null;
+  const groundPlaneY = () => {
+    if (groundY === null){
+      let minY = Infinity;
+      for (let i=1; i<pos.length; i+=3) if (pos[i] < minY) minY = pos[i];
+      groundY = minY - (S.ground.off || 0) * M.radius;
+    }
+    return groundY;
+  };
   let GS = null;
-  gshadow: if (S.ground && S.ground.on && S.hatch && fillPasses.some(p => p.type === 'hatch' || p.type === 'flow' || p.type === 'curvature' || p.type === 'noise' || p.type === 'isolines')){
+  gshadow: if (S.ground && S.ground.on && S.hatch && groundLined){
     const L = S.light;
     if (L[1] <= 1e-6) break gshadow;                     // light at/below horizon
     const bb = M.bbox;
-    // Ground level: the TRUE lowest vertex of the (already rotated — see
-    // step 0.5) geometry, scanned directly. Not the rotated bounding box,
-    // whose corners overshoot the real footprint. The viewport's catcher
-    // plane does the same scan (rotatedMeshMinY, viewport3d.js).
-    let bbMinY = Infinity;
-    for (let i=1; i<pos.length; i+=3) if (pos[i] < bbMinY) bbMinY = pos[i];
-    const gy = bbMinY - (S.ground.off || 0) * M.radius;   // default: true rotated min-Y (Y-up)
+    const gy = groundPlaneY();
     // plane depth equation from 3 reference points on the ground
     const rcx=(bb[0]+bb[3])/2, rcz=(bb[2]+bb[5])/2, rr=Math.max(M.radius, 1e-6);
     const refs=[[rcx,rcz],[rcx+rr,rcz],[rcx,rcz+rr]], rp=[];
@@ -464,7 +502,7 @@ function generate(cam, S, shadingBuffer){
     }
     if (!st.length) break gshadow;
     GS = { tris:Float64Array.from(st), tn:st.length/6,
-           bx0:bx0-2, by0:by0-2, bx1:bx1+2, by1:by1+2, A:gA, B:gB, C:gC, gy };
+           bx0:bx0-2, by0:by0-2, bx1:bx1+2, by1:by1+2, A:gA, B:gB, C:gC };
   }
 
   /* 2 · per-face facing + brightness (shared by culling, silhouettes, hatch) */
@@ -2102,9 +2140,9 @@ function generate(cam, S, shadingBuffer){
   };
 
   /* 6.95 · the surface probe — "what is at this screen point?", the facts
-     every point-sampled fill pass asks (Circles here, and the new fill
-     types of docs/shading-types-plan.md), apart from what each pass then
-     decides about them. Built once per generate().
+     every point-sampled fill pass asks (Circles here, and the sampler of
+     7.55), apart from what each pass then decides about them. Built once
+     per generate().
        modelProbe(px, py) → null where no front face is visible, else the
          nearest visible face's hit { f, x, y, z } (pickVisibleFace) plus
          `t`, the brightness there: Smooth shading → the shading buffer at
@@ -2128,8 +2166,8 @@ function generate(cam, S, shadingBuffer){
        skyFill — whether the inverted ground fill goes on past the horizon
          (NO_GROUND), over the rest of the page: Invert shadows on and the
          Horizon toggle off (a settings blob without it reads as off, the
-         behaviour from before it). Hatch's analytic ground fill keeps the
-         same rule by clipping its carriers at the horizon line (8). */
+         behaviour from before it). The analytic ground fill keeps the same
+         rule by clipping its lines at the horizon line (groundLines, 6.96). */
   const castSm = (S.shadow && S.shadow.on) ? sharedShadowMap : null;
   const skyFill = !!S.invertShadows && !S.horizon;
   const modelProbe = (px, py) => {
@@ -2145,9 +2183,7 @@ function generate(cam, S, shadingBuffer){
   const groundPageBounds = S.invertPageBounds || { x0:0, x1:W, y0:0, y1:H };
   let groundProbe = null, groundShadowed = null;
   if (S.ground && S.ground.on && Ly > 1e-6 && groundSampling){
-    let bbMinY3 = Infinity;
-    for (let i=1; i<pos.length; i+=3) if (pos[i] < bbMinY3) bbMinY3 = pos[i];
-    const gy3 = bbMinY3 - (S.ground.off || 0) * M.radius;
+    const gy = groundPlaneY();
     const viewRayPointAtC = (px, py, c) => {
       const ndcX=(px/W-0.5)*2, ndcY=(0.5-py/H)*2;
       const A11=P[0]-ndcX*P[3], A12=P[4]-ndcX*P[7];
@@ -2170,7 +2206,7 @@ function generate(cam, S, shadingBuffer){
       const p2 = viewToWorld(...viewRayPointAtC(px, py, RAY_C2));
       const dir = [p2[0]-p1[0], p2[1]-p1[1], p2[2]-p1[2]];
       if (Math.abs(dir[1]) < 1e-9) return null;
-      const t = (gy3 - p1[1]) / dir[1];
+      const t = (gy - p1[1]) / dir[1];
       // Reject on the ray-hit's own view-space depth against the
       // camera's real near plane — not an arbitrary ray-parameter
       // cutoff (the old `t<0` rejected a scale-dependent ~1-world-unit
@@ -2180,7 +2216,7 @@ function generate(cam, S, shadingBuffer){
       // meaningful at all).
       const viewZHit = RAY_C1 + t * (RAY_C2 - RAY_C1);
       if (viewZHit >= nearZ) return null;   // behind the camera or closer than the near plane
-      return [p1[0]+dir[0]*t, gy3, p1[2]+dir[2]*t];
+      return [p1[0]+dir[0]*t, gy, p1[2]+dir[2]*t];
     };
     groundProbe = (px, py) => {
       if (coverPoint(px, py, null)) return null;   // model covers the ground here from the camera
@@ -2190,9 +2226,9 @@ function generate(cam, S, shadingBuffer){
   }
 
   /* 6.96 · the ground's fill along straight screen lines — Hatch's ground
-     (8), and through groundHatch below the Isolines' (7.5) and Flow's
-     (7.6), exact: clipped against the analytic ground shadow
-     (GS, 1.5), not sampled. groundLines(fam) takes a family of parallel lines
+     (8), and through groundHatch below the Isolines' (7.5) and the Flow
+     types' (7.6) — exact: clipped against the analytic ground shadow (GS,
+     1.5), not sampled. groundLines(fam) takes a family of parallel lines
      p = n·cc + d·t (fam: nx, ny the unit normal, dx, dy the unit direction,
      t0e..t1e the span of t any line is followed over) and returns null
      without a ground shadow, else:
@@ -2209,7 +2245,7 @@ function generate(cam, S, shadingBuffer){
     if (!GS) return null;
     const { nx, ny, dx, dy, t0e, t1e } = fam;
     const inv = !!S.invertShadows;
-    const pb = S.invertPageBounds || { x0:0, x1:W, y0:0, y1:H };
+    const pb = groundPageBounds;
     const T=GS.tris, tn=GS.tn;
     // per-triangle extent along the family's normal (quick reject)
     const tcMin=new Float64Array(tn), tcMax=new Float64Array(tn);
@@ -2332,18 +2368,17 @@ function generate(cam, S, shadingBuffer){
     return l > 1e-9 ? [ex/l, ey/l] : null;
   };
   /* The ground hatch of a fill layer that doesn't fill the ground itself —
-     Flow, Curvature and Noise (7.6) and the Isolines (7.5): groundLines'
-     lines at Min spacing (minS, px — the ground has no tone), along
-     groundDir(w), a layer's own
-     screen direction on the ground at world point w (null: no lines), read
-     at the point below the model and kept for every line, and through that
-     point. Pushed onto polys as two-point lines; true when it hit the Fill
-     cap. Gaps under half MIN_SEG along a line are bridged and pieces under
-     MIN_SEG dropped, as Hatch's are. */
+     the Isolines (7.5) and the Flow types (7.6): groundLines' lines at Min
+     spacing (minS, px — the ground has no tone), along groundDir(w), the
+     layer's own screen direction on the ground at world point w (null: no
+     lines), read at the point below the model and kept for every line, and
+     through that point. Pushed onto polys as two-point lines; true when it
+     hit the Fill cap. Gaps under half MIN_SEG along a line are bridged and
+     pieces under MIN_SEG dropped, as Hatch's are. */
   const groundHatch = (minS, groundDir, polys) => {
     if (!GS) return false;
     // Ref point 0 of GS's plane: in front of the camera whenever GS exists.
-    const anchor = [M.center[0], GS.gy, M.center[2]];
+    const anchor = [M.center[0], groundPlaneY(), M.center[2]];
     const d = groundDir(anchor);
     if (!d) return false;
     const [dx, dy] = d, nx = -dy, ny = dx;
@@ -2385,7 +2420,7 @@ function generate(cam, S, shadingBuffer){
   };
 
   // The fill layers' output cap — user-configurable (see the Fill cap
-  // slider, id hatchCap), read by Hatch (8) and Isolines (7.5): higher allows
+  // slider, id hatchCap), read by every fill pass (7–8): higher allows
   // denser fills before they get cut off, at the cost of a slower solve;
   // shadows the module-level default, which stays as the fallback for
   // stale/older saved settings blobs that arrive without it
@@ -2419,7 +2454,7 @@ function generate(cam, S, shadingBuffer){
   const SHADOW_STEP_PX = 2.0, CUT_PX = SHADOW_STEP_PX / 128;
   const SEED_PX = SHADOW_STEP_PX;
   /* The refinement itself, shared by Hatch's shadowSplit and bufferSplit (8)
-     and the Isolines' tone split (7.5):
+     and visibleOnFace's tone split (7.5):
      sample testAt(u) at SEED_PX pitch over [u0,u1] (pxPerU screen px per
      unit of u), then bisect only between neighbours that disagree until
      the crossing is located to within CUT_PX. Returns [state, ua, ub]
@@ -2485,15 +2520,16 @@ function generate(cam, S, shadingBuffer){
      layer id, in the shape its geometry names (docs/shading-types-plan.md
      §5.4): `paths` { pts: Float32Array x,y pairs, starts: Int32Array first
      point of each path, closed: Uint8Array }, `arcs` { pieces } like
-     circlePatternSegs, `dots` { circles | strokes }. Isolines (7.5) and
-     Flow (7.6) write `paths`, Stipple (7.7) `dots`. */
+     circlePatternSegs, `dots` { circles | strokes }. The Isolines (7.5),
+     the Flow types (7.6) and Scribble (7.9) write `paths`, Stipple (7.7)
+     `dots`, Halftone (7.8) `arcs`. */
   const fills = {};
+  // A fill layer that hit the Fill cap, for the status line (counts.fillCapped,
+  // by layer id; Hatch keeps its own counts.hatchCapped).
+  const markFillCapped = id => { (counts.fillCapped = counts.fillCapped || {})[id] = true; };
   for (const circlesPass of circlesPasses){
-    const minS = Math.max(1, circlesPass.minS), maxS = Math.max(minS+0.5, circlesPass.maxS);
-    // See SHADOW_ONLY_THR/castOnly at the top of generate() — automates
-    // the "set every below slider to 0.01" manual trick for Cast-shadow-
-    // only mode, now that buffer mode tests one combined threshold.
-    const circlesThr = castOnly ? SHADOW_ONLY_THR : (circlesPass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off
+    const [minS, maxS] = spacingOf(circlesPass);
+    const circlesThr = thrOf(circlesPass);
     const cx5 = circlesPass.centerX || 0, cy5 = circlesPass.centerY || 0;
     const segs = [];
 
@@ -2599,9 +2635,9 @@ function generate(cam, S, shadingBuffer){
 
   /* 7.5 · isolines — level lines on the visible surface along a world axis,
      the light or the view axis (docs/shading-types-plan.md §6, §12).
-     isolines.js finds and chains each
-     level's crossings; this block decides what of every chain segment to
-     keep, and posts the polylines as a `paths` payload in fills[id].
+     isolines.js finds and chains each level's crossings; this block decides
+     what of every chain segment to keep, and posts the polylines as a
+     `paths` payload in fills[id].
      - Spacing: Min spacing in paper mm becomes a world-unit level step
        through this view's own pxPerWorldUnit (1.2), so levels keep their
        spacing on paper as the view zooms, like every other fill.
@@ -2617,12 +2653,26 @@ function generate(cam, S, shadingBuffer){
        included (the user's request, 2026-10-08).
      - Visibility: each segment lies inside its face, so occlude() skips
        exactly that face, as Hatch does for its carrier pieces. */
-  // Invert shadows on the model surface for the sampled fill types
-  // (Isolines here, Flow at 7.6), gated exactly as Hatch's
-  // meshInvertActive (8): only with Soft or Cast shadows on — with neither,
-  // nothing is shaded to invert, and inverting would fill the whole model.
+  // Invert shadows on the model surface for the fill types after Hatch and
+  // Circles (7.5–7.9), gated exactly as Hatch's meshInvertActive (8): only
+  // with Soft or Cast shadows on — with neither, nothing is shaded to
+  // invert, and inverting would fill the whole model.
   const invertMesh = !!S.invertShadows &&
     (!!(S.hatch && S.hatch.softShadowsOn) || !!(S.shadow && S.shadow.on));
+  // The faces a fill line may lie on, 1 each: front-facing and wholly in
+  // front of the near plane — the faces Hatch draws on too (8). Built on
+  // first use (the Isolines, Flow traced on the surface).
+  let faceOKMemo = null;
+  const faceOK = () => {
+    if (!faceOKMemo){
+      faceOKMemo = new Uint8Array(nt);
+      for (let f=0; f<nt; f++){
+        const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
+        faceOKMemo[f] = (front[f] && ok[a] && ok[b] && ok[c]) ? 1 : 0;
+      }
+    }
+    return faceOKMemo;
+  };
   /* What of segment A→B ([x, y, iz] each), lying inside face f, is seen and
      kept: the parameter intervals [u0, u1, …] over [0, 1]. occlude() skips
      f itself; split(u), when given, keeps only where it holds (refined as
@@ -2664,13 +2714,7 @@ function generate(cam, S, shadingBuffer){
     }
     return out;
   };
-  const isolinesPasses = fillPasses.filter(p => p.type === 'isolines');
   if (isolinesPasses.length){
-    const faceOK = new Uint8Array(nt);
-    for (let f=0; f<nt; f++){
-      const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
-      faceOK[f] = (front[f] && ok[a] && ok[b] && ok[c]) ? 1 : 0;
-    }
     // The cast-shadow test along one segment of face f, as a function of the
     // segment parameter u — or null where nothing on the segment can be in
     // shadow: no cast shadows, an end that doesn't resolve to a point on the
@@ -2698,22 +2742,21 @@ function generate(cam, S, shadingBuffer){
       // anchor, at the point nearest the light or the camera.
       let h0 = Infinity, g;
       if (pass.field === 'light' || pass.field === 'camera'){
-        const bl = Math.hypot(V[2], V[6], V[10]) || 1;
-        g = pass.field === 'light' ? [Lx, Ly, Lz] : [V[2]/bl, V[6]/bl, V[10]/bl];
+        g = pass.field === 'light' ? [Lx, Ly, Lz] : viewBack;
         for (let i=0; i<nv; i++){ h[i] = -(g[0]*pos[i*3] + g[1]*pos[i*3+1] + g[2]*pos[i*3+2]); if (h[i] < h0) h0 = h[i]; }
       } else {
         const ax = CAD_AXES[pass.axis] || CAD_AXES.z;
         for (let i=0; i<nv; i++){ h[i] = ax.sign * pos[i*3+ax.index]; if (h[i] < h0) h0 = h[i]; }
         g = [0, 0, 0]; g[ax.index] = ax.sign;
       }
-      const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
+      const [minS, maxS] = spacingOf(pass);
       const offset = Number.isFinite(pass.offset) ? Math.min(1, Math.max(0, pass.offset)) : 0;
-      const thr = castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off
+      const thr = thrOf(pass);
       const uniform = pass.tone === 'uniform';
       const stepFor = b => Math.max(1, Math.pow(2, Math.round(Math.log2((minS + b*(maxS-minS))/minS))));
-      const { chains, capped } = isolineChains({ nt, tri, pos, faceNbr: M.faceNbr, faceOK, h, h0,
+      const { chains, capped } = isolineChains({ nt, tri, pos, faceNbr: M.faceNbr, faceOK: faceOK(), h, h0,
         delta: minS / pxPerWorldUnit, offset, project: projectWorld, cap: HATCH_CAP });
-      if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+      if (capped) markFillCapped(pass.id);
       // One segment's kept parameter intervals, [u0, u1, …] over [0, 1].
       const keepFor = (f, k, A, B) => {
         const x0=A[0], y0=A[1], x1=B[0], y1=B[1];
@@ -2763,14 +2806,15 @@ function generate(cam, S, shadingBuffer){
         }
         return null;
       };
-      if (groundHatch(minS, groundDir, polys)) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+      if (groundHatch(minS, groundDir, polys)) markFillCapped(pass.id);
       if (polys.length) fills[pass.id] = packPaths(polys);
     }
   }
 
-  /* 7.55 · the point-sampled fill types' probe (Flow 7.6, Stipple 7.7,
-     Halftone 7.8, Scribble 7.9), and the surface-patch test both stop at (joinsFor,
-     surfaceAt, and a mark's walk out to it, markReach — below).
+  /* 7.55 · the point-sampled fill types' probe (the Flow types 7.6, Stipple
+     7.7, Halftone 7.8, Scribble 7.9), and the surface-patch test both stop
+     at (joinsFor, surfaceAt, and a mark's walk out to it, markReach —
+     below).
      samplerFor(pass, { dir, ink, ground }) builds probe(px, py) for one
      pass: what is there — the visible model face or, with Ground shadow on
      and ground (the default), the ground plane where the model doesn't
@@ -2780,8 +2824,9 @@ function generate(cam, S, shadingBuffer){
        null, or { rho, dx, dy, ground, f, px, py }; dx null where there is
        no direction (undefined, not wanted, or no ink to need one).
      probe.groundDir(w) is the field's screen direction on the ground plane
-     at world point w, or null — Flow's ground hatch (7.6), which leaves the
-     ground out of its probe.
+     at world point w, or null — the Flow types' ground hatch (7.6), which
+     leaves the ground out of their probe. probe.at is the same tone and
+     field at a world point of the model (Trace in: Surface).
      Density (plan §3.3), rho = 1 at Min spacing: brightness t below "Below"
        maps to the spacing minS + (maxS − minS)·t^Gamma, rho = minS/spacing.
        Flat shading's cast shadow forces t to 0; Smooth reads t from the
@@ -2805,9 +2850,12 @@ function generate(cam, S, shadingBuffer){
        so it is smooth across soft edges and breaks at hard ones; the
        ground's normal is +Y. Where g is normal to the surface the direction
        is undefined; the Axis and Camera fields fall back to the light there
-       (a CAD face square to the axis, or seen head-on). The 3D direction
-       reaches the screen by projecting the point ± a small step along it. */
-  const sampledPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'curvature' || p.type === 'noise' || p.type === 'stipple' || p.type === 'halftone' || p.type === 'scribble');
+       (a CAD face square to the axis, or seen head-on). The Curvature and
+       Noise types have fields of their own (curvDir, noiseDir), with the
+       light's where theirs gives no direction. The 3D direction reaches
+       the screen by projecting the point ± a small step along it
+       (screenDir, 6.96). */
+  const sampled = flowPasses.length || stipplePasses.length || halftonePasses.length || scribblePasses.length;
   let samplerFor = null, joinsFor = null, surfaceAt = null, hardBetween = null;
   // The Curvature type's least summed confidence (0..1) that still gives a
   // direction; below it the light field takes over (plan §12 prototype).
@@ -2815,7 +2863,7 @@ function generate(cam, S, shadingBuffer){
   // The Noise type's shortest tangent noise vector that still gives a
   // direction (the vector is about 0..1.5 long); below it, the light's.
   const NOISE_MIN_LEN = 1e-3;
-  if (sampledPasses.length){
+  if (sampled){
     const groundOn = !!(groundProbe && sharedShadowMap.kept);
     const GROUND_N = [0, 1, 0];
     const GROUND_CORNERS = [GROUND_N, GROUND_N, GROUND_N], GROUND_W = [1, 0, 0];
@@ -2823,8 +2871,6 @@ function generate(cam, S, shadingBuffer){
     // direction everywhere in orthographic (the view's back axis), per point
     // in perspective. V is world → view, a rotation and a translation.
     const eye = [-(V[0]*V[12]+V[1]*V[13]+V[2]*V[14]), -(V[4]*V[12]+V[5]*V[13]+V[6]*V[14]), -(V[8]*V[12]+V[9]*V[13]+V[10]*V[14])];
-    const backL = Math.hypot(V[2], V[6], V[10]) || 1;
-    const viewBack = [V[2]/backL, V[6]/backL, V[10]/backL];
     const toCamera = w => {
       if (ortho) return viewBack;
       const dx = eye[0]-w[0], dy = eye[1]-w[1], dz = eye[2]-w[2], l = Math.hypot(dx, dy, dz);
@@ -2910,8 +2956,8 @@ function generate(cam, S, shadingBuffer){
     };
     samplerFor = (pass, { dir: wantDir = false, ink = 'spacing', ground: wantGround = true } = {}) => {
       const cnR = wantDir ? cornerNormals() : null;
-      const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
-      const thr = castOnly ? SHADOW_ONLY_THR : (pass.thr || 0);   // zeroed by gatherSettings when Soft shadows is off
+      const [minS, maxS] = spacingOf(pass);
+      const thr = thrOf(pass);
       const gamma = Number.isFinite(pass.gamma) ? Math.min(5, Math.max(0.2, pass.gamma)) : 1;
       const uniform = pass.tone === 'uniform';
       const ang = (Number.isFinite(pass.angleDeg) ? pass.angleDeg : 0) * Math.PI / 180;
@@ -2933,6 +2979,18 @@ function generate(cam, S, shadingBuffer){
           if (invertMesh) rho = 1 - rho;
           return rho < rhoMin ? 0 : rho;
         };
+      // u turned in the plane square to n by the angle whose cosine and sine
+      // are c and s — toward u × n, as Angle turns every field.
+      const turned = (u, n, c, s) => {
+        const v = [u[1]*n[2]-u[2]*n[1], u[2]*n[0]-u[0]*n[2], u[0]*n[1]-u[1]*n[0]];   // u × n, so n × v = u
+        return [c*u[0]+s*v[0], c*u[1]+s*v[1], c*u[2]+s*v[2]];
+      };
+      // The line a line-field sum (zr, zi) over the basis e1, e2 stands for:
+      // its doubled angle halved, as a unit vector.
+      const lineOf = (zr, zi, e1, e2) => {
+        const phi = Math.atan2(zi, zr) / 2, cp = Math.cos(phi), sp = Math.sin(phi);
+        return [cp*e1[0]+sp*e2[0], cp*e1[1]+sp*e2[1], cp*e1[2]+sp*e2[2]];
+      };
       /* The stroke direction of field vector g at a point with normal n,
          interpolated from three corner normals with weights w. Each corner's
          isophote direction is m × g — its length the sine between the two,
@@ -2944,12 +3002,6 @@ function generate(cam, S, shadingBuffer){
          g (a torus top under the Axis field) two corners point nearly
          opposite ways, and what is left of their sum points anywhere. Null
          where the sum vanishes. */
-      // u turned in the plane square to n by the angle whose cosine and sine
-      // are c and s — toward u × n, as Angle turns every field.
-      const turned = (u, n, c, s) => {
-        const v = [u[1]*n[2]-u[2]*n[1], u[2]*n[0]-u[0]*n[2], u[0]*n[1]-u[1]*n[0]];   // u × n, so n × v = u
-        return [c*u[0]+s*v[0], c*u[1]+s*v[1], c*u[2]+s*v[2]];
-      };
       const strokeDir = (n, g, corners, w) => {
         const [e1, e2] = tangentBasis(n);
         let zr = 0, zi = 0;
@@ -2960,8 +3012,7 @@ function generate(cam, S, shadingBuffer){
           zr += w[k]*(p*p - q*q); zi += w[k]*2*p*q;
         }
         if (Math.hypot(zr, zi) < 1e-6) return null;
-        const phi = Math.atan2(zi, zr) / 2, cp = Math.cos(phi), sp = Math.sin(phi);
-        return turned([cp*e1[0]+sp*e2[0], cp*e1[1]+sp*e2[1], cp*e1[2]+sp*e2[2]], n, ca, sa);
+        return turned(lineOf(zr, zi, e1, e2), n, ca, sa);
       };
       // The Axis and Camera fields fall back to the light where they are
       // undefined (a face square to the axis, or facing the camera head-on).
@@ -2993,8 +3044,7 @@ function generate(cam, S, shadingBuffer){
           zr += wk*(p*p - q*q); zi += wk*2*p*q;
         }
         if (Math.hypot(zr, zi) < CURV_MIN_CONF) return null;
-        const phi = Math.atan2(zi, zr) / 2, cp = Math.cos(phi), sp = Math.sin(phi);
-        return turned([cp*e1[0]+sp*e2[0], cp*e1[1]+sp*e2[1], cp*e1[2]+sp*e2[2]], n, ct, st);
+        return turned(lineOf(zr, zi, e1, e2), n, ct, st);
       };
       /* The Noise type's direction (plan §12) at world point w with normal n:
          a vector of smooth 3D noise — valueNoise3 from the layer's Seed, a
@@ -3004,7 +3054,7 @@ function generate(cam, S, shadingBuffer){
          plane and turned by Angle. Null where the vector stands nearly
          square to the surface (under NOISE_MIN_LEN): the light field takes
          over there. */
-      const noise = pass.type === 'noise' ? valueNoise3(Number.isFinite(pass.seed) ? pass.seed : 1) : null;
+      const noise = pass.type === 'noise' ? valueNoise3(seedOf(pass)) : null;
       const noiseCell = (pass.scale > 0 ? pass.scale : 1) / pxPerWorldUnit;
       const noiseDir = (w, n) => {
         const x = w[0]/noiseCell, y = w[1]/noiseCell, z = w[2]/noiseCell;
@@ -3108,9 +3158,10 @@ function generate(cam, S, shadingBuffer){
       return probe;
     };
   }
-  /* A mark's reach (Stipple's marks, 7.7): whether a point of a mark is on
-     its dot's patch, found by the straight walk to it from the dot, in steps
-     short enough for joins; the step that leaves is bisected onto the edge. */
+  /* A mark's reach (Stipple's marks 7.7, Halftone's rings 7.8, Scribble's
+     links 7.9): whether a point of a mark is on its dot's patch, found by
+     the straight walk to it from the dot, in steps short enough for joins;
+     the step that leaves is bisected onto the edge. */
   const MARK_STEP_PX = 2, MARK_CUT_STEPS = 10;   // the walk's step (joins' reach), the edge to step / 2^10
   // The ring walk's seed pitch: an edge grazing a ring for less than this
   // can go unseen, leaving the ring at most pitch² / (8·radius) past it —
@@ -3136,6 +3187,11 @@ function generate(cam, S, shadingBuffer){
     }
     return 1;
   };
+  // The ring of radius r round a dot ({ x, y, P }) walked against the dot's
+  // patch: walkCircleSplit's [on, u0, u1] arcs (Stipple's circle marks,
+  // Halftone's rings).
+  const walkRing = (joins, dot, r) =>
+    walkCircleSplit(dot.x, dot.y, r, (x, y) => markReach(joins, dot.P, x, y) >= 1, MARK_RING_SEED_PX, 0.05);
 
   /* 7.6 · flow (and curvature, noise) — evenly spaced streamlines along a
      direction field over the visible surface (docs/shading-types-plan.md §7;
@@ -3164,27 +3220,29 @@ function generate(cam, S, shadingBuffer){
      so converge on its vanishing point, and an evenly spaced tracer keeps
      such a fan apart only by ending lines: ragged gaps and density jumps
      (the user's choice, 2026-10-07, plan §11). */
-  // The Curvature and Noise types (plan §12) are Flow with their own fields
-  // (curvDir, noiseDir, 7.55), traced and grounded the same way.
-  const flowPasses = fillPasses.filter(p => p.type === 'flow' || p.type === 'curvature' || p.type === 'noise');
   if (flowPasses.length){
     const FLOW_D_TEST = 0.5;           // Jobard–Lefer's d_test: a line stops at half its separation from another
     const FLOW_SIMPLIFY_PX = 0.1;      // how far the posted polyline may stray from the traced one
+    // Both tracers' shared options: the page, the spacing, the step (a
+    // quarter of Min spacing, within 0.5–2 px), the separation grid's cell,
+    // and the seed grid at twice Min spacing.
+    const traceOptions = (pass, minS, maxS) => ({
+      ...groundPageBounds, minSep: minS, step: Math.min(2, Math.max(0.5, minS/4)), dTest: FLOW_D_TEST,
+      cell: Math.max(minS, maxS/4),
+      nextSeed: seedGrid(groundPageBounds.x0, groundPageBounds.y0, groundPageBounds.x1, groundPageBounds.y1, 2*minS, seededRandom(seedOf(pass))) });
     // Trace in: Surface — the model's lines traced on the mesh (above), their
     // hidden parts then removed. → { polys, capped }, as traceStreamlines.
     const flowOnSurface = (pass, minS, maxS, probe) => {
       const creaseStop = pass.creaseStop !== false;
-      const traceable = f => !!front[f] && !!ok[tri[f*3]] && !!ok[tri[f*3+1]] && !!ok[tri[f*3+2]];
+      const traceable = faceOK();
       const viewZ = Q => V[2]*Q[0] + V[6]*Q[1] + V[10]*Q[2] + V[14];
       const orthoScale = Math.abs(P[0]) * 0.5 * W;
       const { x0, y0, x1, y1 } = groundPageBounds;
       const { lines, capped } = traceSurfaceStreamlines({
-        tri, pos, faceNbr: M.faceNbr, x0, y0, x1, y1,
-        minSep: minS, step: Math.min(2, Math.max(0.5, minS/4)), dTest: FLOW_D_TEST,
-        cell: Math.max(minS, maxS/4), cap: HATCH_CAP * 4,   // traced points, the hidden ones among them
-        rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1),
+        ...traceOptions(pass, minS, maxS), tri, pos, faceNbr: M.faceNbr,
+        cap: HATCH_CAP * 4,   // traced points, the hidden ones among them
         sample: probe.at,
-        canEnter: (f, g) => traceable(g) && !(creaseStop && hardBetween(f, g)),
+        canEnter: (f, g) => traceable[g] === 1 && !(creaseStop && hardBetween(f, g)),
         scale: Q => ortho ? orthoScale : orthoScale / Math.max(1e-9, -viewZ(Q)),
         project: Q => projectWorld(Q[0], Q[1], Q[2]),
         // Visible: the face seen there is its own, or one at its depth.
@@ -3214,7 +3272,7 @@ function generate(cam, S, shadingBuffer){
         },
         seedAt: (px, py) => {
           const hit = pickVisibleFace(px, py);
-          return hit && traceable(hit.f) ? { f: hit.f, P: [hit.x, hit.y, hit.z] } : null;
+          return hit && traceable[hit.f] === 1 ? { f: hit.f, P: [hit.x, hit.y, hit.z] } : null;
         } });
       const minLength = Math.max(MIN_SEG, pass.minLength || 0), polys = [];
       for (const L of lines){
@@ -3232,16 +3290,13 @@ function generate(cam, S, shadingBuffer){
       return { polys, capped };
     };
     for (const pass of flowPasses){
-      const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
+      const [minS, maxS] = spacingOf(pass);
       const probe = samplerFor(pass, { dir: true, ground: false });
       const { polys, capped } = pass.traceIn === 'surface' ? flowOnSurface(pass, minS, maxS, probe) : traceStreamlines({
-        x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
-        minSep: minS, step: Math.min(2, Math.max(0.5, minS/4)), dTest: FLOW_D_TEST,
-        minLength: Math.max(0, pass.minLength || 0), cap: HATCH_CAP, cell: Math.max(minS, maxS/4),
-        simplify: FLOW_SIMPLIFY_PX, rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1),
-        probe, joins: joinsFor(pass.creaseStop !== false) });
+        ...traceOptions(pass, minS, maxS), minLength: Math.max(0, pass.minLength || 0), cap: HATCH_CAP,
+        simplify: FLOW_SIMPLIFY_PX, probe, joins: joinsFor(pass.creaseStop !== false) });
       const groundCapped = groundHatch(minS, probe.groundDir, polys);
-      if (capped || groundCapped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+      if (capped || groundCapped) markFillCapped(pass.id);
       if (polys.length) fills[pass.id] = packPaths(polys);
     }
   }
@@ -3266,24 +3321,27 @@ function generate(cam, S, shadingBuffer){
      walked: the pen is wider than anything it could spill.
      Posted as a `dots` payload: { circles: x,y,r (whole rings), arcs:
      x,y,r,u0,u1 (clipped rings, u in turns) } or { strokes: x0,y0,x1,y1 }. */
-  const stipplePasses = fillPasses.filter(p => p.type === 'stipple');
+  // A pass's Stipple points (Scribble's too, 7.9): poisson.js over the page
+  // with the pass's probe, every random choice from rand. → { dots, capped }.
+  const stippleDots = (pass, rand, probe) => {
+    const [minS, maxS] = spacingOf(pass);
+    return poissonDots({ ...groundPageBounds, minSep: minS, maxSep: maxS, cap: HATCH_CAP, rand,
+      nextSeed: seedGrid(groundPageBounds.x0, groundPageBounds.y0, groundPageBounds.x1, groundPageBounds.y1, 2*minS, rand), probe });
+  };
   for (const pass of stipplePasses){
-    const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
     const stroke = pass.shape === 'stroke';
     const byField = stroke && pass.strokeDir === 'field';
     const joins = joinsFor(pass.creaseStop !== false);
-    const rand = seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1);
-    const { dots, capped } = poissonDots({
-      x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
-      minSep: minS, maxSep: maxS, cap: HATCH_CAP, rand, probe: samplerFor(pass, { dir: byField }) });
-    if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+    const rand = seededRandom(seedOf(pass));
+    const { dots, capped } = stippleDots(pass, rand, samplerFor(pass, { dir: byField }));
+    if (capped) markFillCapped(pass.id);
     if (!dots.length) continue;
     if (!stroke){
       const r = Math.max(0.05, pass.radius || 0);
       const circles = [], arcs = [];
       for (const dot of dots){
         if (r < 0.5){ circles.push(dot.x, dot.y, r); continue; }
-        const pieces = walkCircleSplit(dot.x, dot.y, r, (x, y) => markReach(joins, dot.P, x, y) >= 1, MARK_RING_SEED_PX, 0.05);
+        const pieces = walkRing(joins, dot, r);
         if (pieces.length === 1 && pieces[0][0]){ circles.push(dot.x, dot.y, r); continue; }
         for (const [on, u0, u1] of pieces) if (on) arcs.push(dot.x, dot.y, r, u0, u1);
       }
@@ -3328,7 +3386,6 @@ function generate(cam, S, shadingBuffer){
      Posted as an `arcs` payload, { pieces } shaped like Circles' arcs
      (makeRingPiece), each ring with its own ringIdx so the arc texture
      filters' per-ring spacing jitter moves every ring on its own. */
-  const halftonePasses = fillPasses.filter(p => p.type === 'halftone');
   for (const pass of halftonePasses){
     const { x0, y0, x1, y1 } = groundPageBounds;
     const { dots, capped } = halftoneDots({ x0, y0, x1, y1,
@@ -3339,14 +3396,13 @@ function generate(cam, S, shadingBuffer){
       maxDot: Number.isFinite(pass.maxDot) ? Math.min(0.75, Math.max(0.3, pass.maxDot)) : 0.5,
       penW: Math.max(0.05, pass.penW || 0), cap: HATCH_CAP,
       probe: samplerFor(pass, { ink: 'coverage' }) });
-    if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+    if (capped) markFillCapped(pass.id);
     if (!dots.length) continue;
     const joins = joinsFor(pass.creaseStop !== false);
     const pieces = [];
     let ringIdx = 0;
     for (const dot of dots){
-      const onPatch = (x, y) => markReach(joins, dot.P, x, y) >= 1;
-      const walk = r => r < 0.5 ? null : walkCircleSplit(dot.x, dot.y, r, onPatch, MARK_RING_SEED_PX, 0.05);
+      const walk = r => r < 0.5 ? null : walkRing(joins, dot, r);
       const outer = walk(dot.rings[0]);
       const whole = !outer || (outer.length === 1 && outer[0][0]);
       dot.rings.forEach((r, k) => {
@@ -3359,25 +3415,21 @@ function generate(cam, S, shadingBuffer){
     fills[pass.id] = { pieces };
   }
 
-  /* 7.9 · scribble — strokes that wander through
-     Stipple's points (docs/shading-types-plan.md §10). The points are placed
-     exactly as Stipple places them (poissonDots with the pass's probe, 7.55),
-     so Tone, Gamma, Below, Invert, the ground and the Horizon act as there;
+  /* 7.9 · scribble — strokes that wander through Stipple's points
+     (docs/shading-types-plan.md §10). The points are placed exactly as
+     Stipple places them (stippleDots with the pass's probe, 7.55), so
+     Tone, Gamma, Below, Invert, the ground and the Horizon act as there;
      scribble.js joins them into strokes. Two dots may be joined only when
      the straight line between them stays on the first one's surface patch
      (markReach — the edges Flow's lines and Stipple's marks stop at), and a
      smoothed span only when its curve does too, walked in steps short enough
      for joins; a rejected span is drawn straight. Posted as `paths`. */
-  const scribblePasses = fillPasses.filter(p => p.type === 'scribble');
   const SCRIBBLE_TOL_PX = 0.1;   // how far the posted polyline may stray from the spline, as Flow's
   for (const pass of scribblePasses){
-    const minS = Math.max(1, pass.minS), maxS = Math.max(minS+0.5, pass.maxS);
+    const [minS, maxS] = spacingOf(pass);
     const joins = joinsFor(pass.creaseStop !== false);
-    const { dots, capped } = poissonDots({
-      x0: groundPageBounds.x0, y0: groundPageBounds.y0, x1: groundPageBounds.x1, y1: groundPageBounds.y1,
-      minSep: minS, maxSep: maxS, cap: HATCH_CAP,
-      rand: seededRandom(Number.isFinite(pass.seed) ? pass.seed : 1), probe: samplerFor(pass) });
-    if (capped) (counts.fillCapped = counts.fillCapped || {})[pass.id] = true;
+    const { dots, capped } = stippleDots(pass, seededRandom(seedOf(pass)), samplerFor(pass));
+    if (capped) markFillCapped(pass.id);
     if (dots.length < 2) continue;
     const spacing = new Float64Array(dots.length);
     dots.forEach((d, i) => { spacing[i] = minS / d.P.rho; });
@@ -3559,7 +3611,7 @@ function generate(cam, S, shadingBuffer){
        carrier's own [t0e,t1e] parameterisation, i.e. ta+(tb-ta)*u. wantK(k),
        when given, skips a carrier before any clipping. Shared by the Flat and
        Smooth branches below, which differ only in that per-piece decision.
-       Returns true when the hatch cap was hit. */
+       Returns true when the Fill cap was hit. */
     const forEachCarrierOnFace = (f, fam, wantK, onPiece) => {
       const { nx, ny, dx, dy, c0, t0e, t1e } = fam;
       const a=tri[f*3], b=tri[f*3+1], c=tri[f*3+2];
@@ -3610,7 +3662,7 @@ function generate(cam, S, shadingBuffer){
     };
     if (any) for (let pi=0; pi<passes.length && !capped; pi++){
       const pass=passes[pi], grp=groups[pass.key];
-      minS = Math.max(1, pass.minS); maxS = Math.max(minS+0.5, pass.maxS);   // this layer's own spacing
+      [minS, maxS] = spacingOf(pass);   // this layer's own spacing
       const rad=pass.ang*Math.PI/180;
       const dx=Math.cos(rad), dy=Math.sin(rad), nx=-dy, ny=dx;   // line dir · family normal
       // global extent along dir/normal
@@ -3631,7 +3683,7 @@ function generate(cam, S, shadingBuffer){
       // safe: a face's own clip always reduces to the same physical
       // endpoints regardless of how long this nominal backing span is.
       if (GS && S.invertShadows){
-        const pb = S.invertPageBounds || { x0:0, x1:W, y0:0, y1:H };
+        const pb = groundPageBounds;
         for (const [px,py] of [[pb.x0,pb.y0],[pb.x1,pb.y0],[pb.x0,pb.y1],[pb.x1,pb.y1]]){
           const tt=px*dx+py*dy;
           if (tt<t0e)t0e=tt; if (tt>t1e)t1e=tt;

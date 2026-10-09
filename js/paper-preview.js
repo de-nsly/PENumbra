@@ -25,10 +25,10 @@ import { activeTab, markStale } from './panel-controls.js';
 
 // The layer the centre gizmo belongs to: the selected fill layer in the
 // Lines tab, and only that one, when its type has a page centre
-// (layerCentreKeys — Circles' Center X/Y) — with nothing selected there is
-// no layer the gizmo would be dragging, so it stays hidden. Whether that
-// layer is currently drawing doesn't matter: its centre is worth placing
-// before switching it on. Returns { L, keys } or null.
+// (layerCentreKeys — Circles' and Halftone's Center X/Y) — with nothing
+// selected there is no layer the gizmo would be dragging, so it stays
+// hidden. Whether that layer is currently drawing doesn't matter: its centre
+// is worth placing before switching it on. Returns { L, keys } or null.
 function gizmoLayer(){
   const L = layers.find(e => e.id === selectedFillLayerId());
   const keys = L && layerCentreKeys(L);

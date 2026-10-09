@@ -154,7 +154,6 @@ views.unshift({ name: 'scene', theta: app.orbit.theta, phi: app.orbit.phi,
 
 // Coverage (a 0.5px cell grid) and drawn length are shared with
 // fill-matrix.mjs — see coverageCells / pathDLength in svg.mjs.
-const lenOf = pathDLength;
 const allInk = (m) => {
   const mmToPx = 1/app.computePaperLayout({ w: m.w, h: m.h }).scale;
   const everything = [], perLayer = {};
@@ -198,8 +197,8 @@ if (compareMode){
       if (near) shift++; else gap++;
     }
     let gained = 0; for (const c of cb) if (!ca.has(c)) gained++;
-    const la = LAYERS.reduce((t,k) => t + lenOf(A.perLayer[k].d), 0);
-    const lb = LAYERS.reduce((t,k) => t + lenOf(B.perLayer[k].d), 0);
+    const la = LAYERS.reduce((t,k) => t + pathDLength(A.perLayer[k].d), 0);
+    const lb = LAYERS.reduce((t,k) => t + pathDLength(B.perLayer[k].d), 0);
     totalLen += la; totalLen2 += lb;
     if (gap) anyLoss = true;
     console.log(v.name.padEnd(18) + String(ca.size).padStart(8) + String(gap).padStart(7) +
@@ -225,7 +224,7 @@ for (const v of views){
   const rec = {};
   for (const k of LAYERS)
     rec[k] = { hash: createHash('sha1').update(perLayer[k].d).digest('hex').slice(0, 12),
-               segs: perLayer[k].workerSegs, len: +lenOf(perLayer[k].d).toFixed(4),
+               segs: perLayer[k].workerSegs, len: +pathDLength(perLayer[k].d).toFixed(4),
                cov: coverageCells(perLayer[k].segs).size };
   /* The invariant that actually matters: the union of ink across EVERY layer.
      A per-layer coverage drop is not by itself a regression — the cross-layer

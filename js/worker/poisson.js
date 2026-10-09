@@ -26,9 +26,9 @@
    annulus [r, 2r] around it (uniform by area); the first that fits is kept
    and becomes active too; a dot whose tries all fail retires. A single
    start can't cross an ink-free region to the next dark area, so a
-   jittered grid of seeds at twice Min spacing, in a random order, restarts
-   the growth wherever a seed still fits. All random choices are drawn from
-   `rand`.
+   jittered grid of seeds at twice Min spacing, in a random order
+   (nextSeed), restarts the growth wherever a seed still fits. All random
+   choices are drawn from `rand`, the grid's included.
    ================================================================ */
 
 // Candidates per active dot. Bridson's usual 30 was measured: about 2.5%
@@ -38,10 +38,11 @@ const TRIES = 20;
 
 /* o: { x0, y0, x1, y1 (the domain, screen px), minSep (px, the spacing at
         rho = 1), maxSep (px, the widest spacing a dot may want), cap (dots),
-        rand, probe }
+        rand, nextSeed (the seed grid's next(), seedGrid in random.js, at
+        twice Min spacing, drawn from the same rand), probe }
    Returns { dots: [{ x, y, P }], capped }, P the probe at the dot. */
 export function poissonDots(o){
-  const { x0, y0, x1, y1, minSep, maxSep, cap, rand, probe } = o;
+  const { x0, y0, x1, y1, minSep, maxSep, cap, rand, nextSeed, probe } = o;
   const inDomain = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
 
   // Every kept dot, in a linked list per grid cell.
@@ -95,17 +96,6 @@ export function poissonDots(o){
     }
   };
 
-  const pitch = 2 * minSep;
-  const nx = Math.max(1, Math.ceil((x1 - x0) / pitch)), ny = Math.max(1, Math.ceil((y1 - y0) / pitch));
-  const order = new Int32Array(nx * ny);
-  for (let i = 0; i < order.length; i++) order[i] = i;
-  for (let i = order.length - 1; i > 0; i--){
-    const j = Math.floor(rand() * (i + 1)), t = order[i];
-    order[i] = order[j]; order[j] = t;
-  }
-  for (let k = 0; k < order.length && !capped; k++){
-    const gx = x0 + (order[k] % nx + rand()) * pitch, gy = y0 + (Math.floor(order[k] / nx) + rand()) * pitch;
-    if (tryAt(gx, gy)) grow();
-  }
+  for (let s; !capped && (s = nextSeed()); ) if (tryAt(s[0], s[1])) grow();
   return { dots, capped };
 }

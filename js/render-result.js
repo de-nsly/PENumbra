@@ -7,7 +7,7 @@
    into that path is its type's `geometry` (LAYER_TYPES in layers.js), and
    for an edge layer its `chain`: contour, silhouette and crease are chained
    into pieces by chain.js; a fill layer's are the worker's own (Hatch's
-   segments, Circles' arcs, the newer types' m.fills payload). Either way
+   segments, Circles' arcs, the other fill types' m.fills payload). Either way
    they then go through the layer's texture stack (hatch-texture.js,
    fill-emit.js). Paper transform,
    pen styling and the pan/zoom fit are then re-applied by renderPaper()

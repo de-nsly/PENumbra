@@ -1,6 +1,7 @@
 /* ================================================================
    worker/streamlines.js — evenly spaced streamlines in screen space
-   The tracer behind the Flow fill type (docs/shading-types-plan.md §7; its
+   The tracer behind the Flow fill types — Flow, Curvature and Noise, which
+   differ only in their field (docs/shading-types-plan.md §7, §12; their
    "Trace in: Surface" mode, traceSurfaceStreamlines, is further down, §11):
    Jobard & Lefer's "Creating Evenly-Spaced Streamlines of Arbitrary
    Density" (1997), with the separation varying point by point. A leaf
@@ -27,7 +28,7 @@
    were made (a queue), which grows an evenly spaced fill outward from the
    first line. What that front can't reach — another object, another
    island of shadow — is reached by a jittered grid of seeds tried in a
-   random order: the only random choices, all drawn from `rand`.
+   random order (nextSeed, seedGrid in random.js): the only random choices.
 
    Integration: second-order (midpoint) steps of `step` px, forwards and
    backwards from the seed. The field is a line field (a direction and its
@@ -44,11 +45,12 @@ const CLOSE_LATERAL_PX = 0.5;   // how far off its seed a returning line may pas
 
 /* o: { x0, y0, x1, y1 (the domain, screen px), minSep (px, the separation
         at rho = 1), step (px), dTest, minLength (px), cap (posted points),
-        cell (the separation grid's cell, px), simplify (px), rand,
+        cell (the separation grid's cell, px), simplify (px), nextSeed (the
+        seed grid's next(), seedGrid in random.js, at twice Min spacing),
         probe, joins }
    Returns { polys: [{ pts: [[x, y], …], closed }], capped }. */
 export function traceStreamlines(o){
-  const { x0, y0, x1, y1, minSep, step: h, dTest, minLength, cap, cell, rand, probe, joins } = o;
+  const { x0, y0, x1, y1, minSep, step: h, dTest, minLength, cap, cell, simplify, nextSeed, probe, joins } = o;
   const sepOf = P => minSep / P.rho;
   const inDomain = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
 
@@ -173,7 +175,7 @@ export function traceStreamlines(o){
     // The traced points stay for seeding; the simplified line is what posts,
     // and what the cap counts — the solve's own effort is bounded anyway, by
     // the area and the separation.
-    const out = simplifyPolyline(pts, o.simplify, fwd.closed);
+    const out = simplifyPolyline(pts, simplify, fwd.closed);
     lines.push({ pts, closed: fwd.closed, out });
     total += out.length;
     if (total > cap) capped = true;
@@ -211,17 +213,9 @@ export function traceStreamlines(o){
   let qi = 0;
   const drain = () => { while (qi < lines.length && !capped) seedFrom(lines[qi++]); };
 
-  // The jittered seed grid, at twice Min spacing, in a random order.
-  const pitch = 2 * minSep;
-  const nx = Math.max(1, Math.ceil((x1 - x0) / pitch)), ny = Math.max(1, Math.ceil((y1 - y0) / pitch));
-  const order = new Int32Array(nx * ny);
-  for (let i = 0; i < order.length; i++) order[i] = i;
-  for (let i = order.length - 1; i > 0; i--){
-    const j = Math.floor(rand() * (i + 1)), t = order[i];
-    order[i] = order[j]; order[j] = t;
-  }
-  for (let k = 0; k < order.length && !capped; k++){
-    const gx = x0 + (order[k] % nx + rand()) * pitch, gy = y0 + (Math.floor(order[k] / nx) + rand()) * pitch;
+  // The seed grid, in its random order.
+  for (let s; !capped && (s = nextSeed()); ){
+    const [gx, gy] = s;
     if (!inDomain(gx, gy) || near(gx, gy, minSep * 0.99, -1, 0, 0)) continue;
     if (tryLine(gx, gy, probe(gx, gy))) drain();
   }
@@ -268,16 +262,16 @@ const SURF_MAX_CROSSINGS = 64;  // edge crossings within one step before a walk 
 const SURF_STEP_STRETCH = 4;    // how much longer on the surface than a square-on step a step may get
 
 /* o: { tri, pos, faceNbr (the mesh, in generate()'s world frame),
-        x0, y0, x1, y1 (the page, screen px — the seed grid and the
-        separation grid), minSep (px, the separation at rho = 1), step (px),
-        dTest, cell (the separation grid's cell, px), cap (traced points),
-        rand, sample, canEnter, scale, inDomain, seedAt, project, reach,
-        seen }
+        x0, y0, x1, y1 (the page, screen px — the separation grid's
+        extent), minSep (px, the separation at rho = 1), step (px), dTest,
+        cell (the separation grid's cell, px), cap (traced points),
+        nextSeed (as traceStreamlines'), sample, canEnter, scale, inDomain,
+        seedAt, project, reach, seen }
    Returns { lines: [{ pts: [{ P, f, f2 }], closed }], capped }: f the face
    a point lies on, f2 the other face when it lies on the edge between two
    (else f). A closed line does not repeat its first point. */
 export function traceSurfaceStreamlines(o){
-  const { tri, pos, faceNbr, x0, y0, x1, y1, minSep, step: hPx, dTest, cell, cap, rand, sample, canEnter, scale, inDomain, seedAt, project, reach, seen } = o;
+  const { tri, pos, faceNbr, x0, y0, x1, y1, minSep, step: hPx, dTest, cell, cap, nextSeed, sample, canEnter, scale, inDomain, seedAt, project, reach, seen } = o;
   const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]], add = (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
   const mul = (a, k) => [a[0]*k, a[1]*k, a[2]*k], dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
   const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
@@ -491,18 +485,10 @@ export function traceSurfaceStreamlines(o){
   let qi = 0;
   const drain = () => { while (qi < lines.length && !capped) seedFrom(lines[qi++]); };
 
-  // The jittered seed grid on the page, at twice Min spacing, in a random
-  // order: each seed onto the surface seen there.
-  const pitch = 2 * minSep;
-  const gnx = Math.max(1, Math.ceil((x1 - x0) / pitch)), gny = Math.max(1, Math.ceil((y1 - y0) / pitch));
-  const order = new Int32Array(gnx * gny);
-  for (let i = 0; i < order.length; i++) order[i] = i;
-  for (let i = order.length - 1; i > 0; i--){
-    const j = Math.floor(rand() * (i + 1)), t = order[i];
-    order[i] = order[j]; order[j] = t;
-  }
-  for (let k = 0; k < order.length && !capped; k++){
-    const gx = x0 + (order[k] % gnx + rand()) * pitch, gy = y0 + (Math.floor(order[k] / gnx) + rand()) * pitch;
+  // The seed grid on the page, in its random order: each seed onto the
+  // surface seen there.
+  for (let s; !capped && (s = nextSeed()); ){
+    const [gx, gy] = s;
     if (gx > x1 || gy > y1) continue;
     tryLine(seedAt(gx, gy));
     drain();

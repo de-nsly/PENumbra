@@ -1,13 +1,15 @@
 /* ================================================================
    isolines.js — level lines of a scalar on the mesh surface
    The geometry behind the Isolines fill type (docs/shading-types-plan.md
-   §6): for a scalar h given per vertex (today a world axis, so the levels
-   are parallel plane slices), find where each level crosses the visible
-   surface and chain the crossings into polylines through the mesh itself.
-   generate() decides what of each chain to keep — tone, visibility — and
-   hands the kept intervals back to assembleChain. A leaf like the other
-   worker modules: it imports nothing, and every mesh or camera fact it
-   needs arrives as an argument.
+   §6, §12): for a scalar h given per vertex (a world position's component
+   along the layer's Direction — an axis, the light or the view axis — so
+   the levels are parallel plane slices), find where each level crosses the
+   visible surface and chain the crossings into polylines through the mesh
+   itself. generate() decides what of each chain to keep — tone,
+   visibility — and hands the kept intervals back to assembleChain (which
+   Flow traced on the surface uses too, for its own lines). A leaf like the
+   other worker modules: it imports nothing, and every mesh or camera fact
+   it needs arrives as an argument.
 
    Levels. Level k is at h0 + (k + offset)·delta (levelValue), h0 the
    scalar's minimum over the whole mesh, so k counts up from the bottom and
@@ -51,7 +53,7 @@ export function isolineChains(o){
     if (!faceOK[f]) continue;
     const ha = h[tri[f*3]], hb = h[tri[f*3+1]], hc = h[tri[f*3+2]];
     const hmin = Math.min(ha, hb, hc), hmax = Math.max(ha, hb, hc);
-    if (!(hmax > hmin)) continue;                 // flat across this axis: never crossed
+    if (!(hmax > hmin)) continue;                 // flat along this direction: never crossed
     let lo = Math.max(0, Math.floor((hmin - h0) / delta - offset));
     while (L(lo) <= hmin) lo++;
     while (lo > 0 && L(lo - 1) > hmin) lo--;
