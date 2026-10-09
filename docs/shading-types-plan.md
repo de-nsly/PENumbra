@@ -95,6 +95,11 @@ control id, or renaming one.**
   `screenDir(w, d)` (a world direction at a world point, on screen) sits beside them.
 - **`refineSplits`, `HATCH_CAP`** (the Fill cap) and **`invertMesh`** (Invert's gate on the model,
   the same expression as Hatch's `meshInvertActive`).
+- **At the top of `generate()`** (cleanup `2e866b3`): every fill-type grouping (`flowPasses` holds
+  Flow, Curvature and Noise; `groundSampling` / `groundLined` say how each fills the ground), and
+  the per-pass helpers `spacingOf`, `seedOf`, `thrOf`; `markFillCapped` beside the `fills` slot;
+  `groundPlaneY()` (the ground's height, scanned once); `faceOK()` (the faces a fill line may lie
+  on); `viewBack`.
 - **`visibleOnFace(f, A, B, split)`** (just before §7.5): what of a segment inside face f is seen
   and kept, sub-MIN_SEG gaps and joint slivers bridged — the Isolines' and surface Flow's.
 - **§7.55, shared by Flow, Stipple, Halftone and Scribble:**
@@ -130,7 +135,9 @@ control id, or renaming one.**
 - `halftone.js` (the Halftone grid, `dotRings`);
 - `scribble.js` (the Scribble tour, `scribbleTour`, and its spline, `strokePolyline`);
 - `curvature.js` (`curvatureField`, the Curvature type's per-corner directions and confidence);
-- `random.js` (`seededRandom`, one generator per layer; `valueNoise3`, the Noise type's field);
+- `random.js` (`seededRandom`, one generator per layer; `seedGrid`, the shuffled jittered seed
+  grid the Flow tracers and the Stipple sampler start from, handed to them as `nextSeed`;
+  `valueNoise3`, the Noise type's field);
 - `geom-utils.js`, which has `packPaths` (the `paths` payload), `walkCircleSplit` (walks a ring
   against a point test) and `makeRingPiece` (the arc piece shape), both exported.
 

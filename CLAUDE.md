@@ -155,7 +155,8 @@ you're editing first.
    - `scribble.js` — the Scribble fill type's tour through Stipple's points (`scribbleTour`) and its
      Catmull-Rom spline (`strokePolyline`); the surface tests arrive as callbacks (`generate()` §7.9).
    - `random.js` — `seededRandom`, the seeded PRNG every random fill type draws from (one per layer),
-     and `valueNoise3`, the Noise fill type's seeded 3D noise.
+     `seedGrid`, the shuffled jittered seed grid drawn from it, and `valueNoise3`, the Noise fill
+     type's seeded 3D noise.
    - `geom-utils.js` also holds `packPaths`, the `paths` payload every polyline fill type posts.
    - `solver.js` — `generate()`/`generateRawEdges()` (the actual HLR solve) and the `self.onmessage`
      dispatcher; composes the modules above.
