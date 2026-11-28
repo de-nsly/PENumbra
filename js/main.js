@@ -51,7 +51,7 @@ export function downloadFile(name, text, mime){
 }
 
 // App version (shown in the About dialog footer). Bump on release.
-export const APP_VERSION = '0.9.4';
+export const APP_VERSION = '0.9.9';
 
 /* ================= pen library =================
    Every stroke's colour and width come from a pen here — edge/fill layers
