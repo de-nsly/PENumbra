@@ -1,0 +1,1114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WebGL Preview Spike</title>
+<style>
+:root{--bg:#1e1f22;--panel:#2a2c30;--line:#3a3d42;--text:#e6e6e6;--muted:#9aa0a6;--accent:#6aa9ff;--paper:#ffffff}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:13px/1.4 system-ui,sans-serif;overflow:hidden}
+#bar{position:fixed;top:0;left:0;right:0;height:44px;display:flex;gap:8px;align-items:center;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line);z-index:5;white-space:nowrap;overflow-x:auto}
+#bar button,#bar select,#bar label.btn{background:#383b40;color:var(--text);border:1px solid var(--line);border-radius:5px;padding:5px 10px;font:inherit;cursor:pointer}
+#bar button:hover,#bar label.btn:hover{border-color:var(--accent)}
+#bar button.on{background:var(--accent);color:#000;border-color:var(--accent)}
+#bar .sep{width:1px;height:24px;background:var(--line)}
+#bar .hint{color:var(--muted)}
+#pane{position:fixed;top:45px;left:0;right:0;bottom:0;overflow:hidden;cursor:grab}
+#pane.dragging{cursor:grabbing}
+#paper{position:absolute;background:var(--paper);box-shadow:0 2px 14px rgba(0,0,0,.55)}
+#sheet{position:absolute;display:none}
+#sheet>svg{width:100%;height:100%;display:block}
+#gl{position:absolute;left:0;top:0;width:100%;height:100%}
+#stats{position:fixed;right:12px;bottom:12px;background:rgba(0,0,0,.75);padding:8px 12px;border-radius:6px;font:12px/1.55 ui-monospace,Consolas,monospace;white-space:pre;z-index:5;pointer-events:none}
+#msg{position:fixed;inset:45px 0 0 0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:4;color:var(--muted);font-size:15px;text-align:center}
+#drop{position:fixed;inset:0;border:3px dashed var(--accent);background:rgba(106,169,255,.08);display:none;z-index:10;pointer-events:none}
+#host{position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;z-index:-1}
+</style>
+</head>
+<body>
+<div id="bar">
+  <label class="btn">Open SVG…<input id="file" type="file" accept=".svg,image/svg+xml" hidden></label>
+  <button id="demoBtn" title="Generate a synthetic heavy scene">Demo scene</button>
+  <span class="sep"></span>
+  <button id="modeGl" class="on" title="M">WebGL</button>
+  <button id="modeSvg" title="M">SVG (app's way)</button>
+  <span class="sep"></span>
+  <button id="fitBtn" title="F / double-click">Fit</button>
+  <button id="benchBtn" title="B">Bench zoom</button>
+  <label class="hint">Max zoom
+    <select id="maxZoom"><option value="40" selected>40× (app)</option><option value="100">100×</option><option value="200">200×</option></select>
+  </label>
+  <label class="hint">Curves
+    <select id="curveTol"><option value="0.005" selected>0.005 mm (G-Code Studio)</option><option value="px">0.3 px at max zoom (v2)</option></select>
+  </label>
+  <label class="hint"><input id="hairline" type="checkbox" checked> Min 1px lines</label>
+  <label class="hint" title="How thin lines fade below 1 px: 1 = exact (alpha = width), 0 = no fade (G-Code Studio's original)">Thin-line fade
+    <input id="fadeGamma" type="range" min="0" max="1" step="0.05" value="0.2"> <span id="fadeGammaVal">0.20</span>
+  </label>
+  <span class="sep"></span>
+  <label class="hint">Renderer
+    <select id="renderer">
+      <option value="v3">v3 (point streams)</option>
+      <option value="gcs">G-Code Studio (exact copy)</option>
+      <option value="fixn">G-Code Studio + width fix: neighbours</option>
+      <option value="fixu" selected>G-Code Studio + width fix: union per pen</option>
+    </select>
+  </label>
+  <label class="hint"><input id="skipDraw" type="checkbox"> Skip draw</label>
+</div>
+<div id="pane">
+  <div id="paper"></div>
+  <div id="sheet"></div>
+  <canvas id="gl"></canvas>
+</div>
+<div id="msg">Open or drop an SVG exported from PENumbra (either export mode), or click “Demo scene”.</div>
+<div id="stats"></div>
+<div id="drop"></div>
+<div id="host"></div>
+
+<script>
+'use strict';
+/* =====================================================================
+   WebGL preview spike for PENumbra — standalone, no dependencies.
+
+   SVG -> flattened polylines (world = the SVG's viewBox units, mm for
+   PENumbra exports), grouped into style runs (consecutive elements with the
+   same stroke colour + width; one draw call each, drawn in document order).
+   Four renderers draw the same geometry, for an A/B on one file:
+
+   v3 — point streams. Every polyline is stored as its points (8 bytes
+     each), separated by markers. Instance i reads four consecutive points —
+     prev, p0, p1, next — through four attributes one point apart:
+       open      B, P0 … Pk, B
+       dot       P, P, B                    (zero-length: a round-capped dot)
+       ring      R, P(n-2), P0 … P(n-1)=P0, P1, R, B
+     An instance is dropped when p0 or p1 is a marker, or when prev/next is
+     a ring marker R (the ring's wrap points are neighbours only). B as prev
+     or next means "no neighbour" (a round end cap). Measured ~5× slower than
+     G-Code Studio's renderer on a heavy file.
+
+   G-Code Studio — copied verbatim from reference/gcode_studio/js/app/
+     gl-renderer.js: independent 16-byte segments, one distance per pixel,
+     width never below 1 CSS px and never faded (too heavy when zoomed out).
+
+   G-Code Studio + width fix — its structure (one instanced draw per pen,
+     colour and width as uniforms, matrix in the vertex shader) with a new
+     width rule: strokes thinner than 1 device px are drawn 1 px wide with
+     their alpha scaled by width / 1px, so the ink matches the pen at any
+     zoom. Fading alone makes overlapping round caps stack up, so each
+     variant also stops a pen's own segments from double-covering a pixel:
+     - neighbours: each segment also carries its polyline neighbours (32
+       bytes per segment); a pixel is drawn only by the nearest segment of
+       each neighbouring pair — v3's rule.
+     - union per pen: G-Code Studio's data and shader as they are, but each
+       pen's coverage is drawn into an offscreen R8 buffer with MAX blending
+       (the union of all its strokes, like one stroked SVG path), then
+       composited once in the pen's colour.
+
+   The "SVG" mode reproduces the app's current approach (resize the sheet
+   element, let the browser re-rasterise the SVG) for comparison.
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const pane = $('pane'), canvas = $('gl'), paperEl = $('paper'), sheetEl = $('sheet'), host = $('host');
+
+/* ------------------------------ state ------------------------------ */
+let vb = { x: 0, y: 0, w: 210, h: 297 };
+let mode = 'gl';
+const view = { z: 1, tx: 0, ty: 0 };
+let maxZoom = 40;
+let segCount = 0, ptCount = 0, elemCount = 0, parseMs = 0, tolWorld = 0, fileName = '';
+let runs = [], styles = [];    // runs: { style, start, end } in points; styles: { r, g, b, a, w }
+let lastText = null, lastName = '';
+let dirty = true, lastInput = 0;
+const interact = [];           // rAF intervals recorded while the user is interacting
+let bench = null, benchReport = '';
+
+/* ------------------------------ shaders ------------------------------ */
+const gl = canvas.getContext('webgl2', { antialias: false, premultipliedAlpha: true, alpha: true, depth: false, stencil: false });
+if (!gl) $('msg').textContent = 'WebGL2 is not available in this browser.';
+
+// ---- v3 ----
+const VS = `#version 300 es
+layout(location=0) in vec2 a_corner;
+layout(location=1) in vec2 a_prev;
+layout(location=2) in vec2 a_p0;
+layout(location=3) in vec2 a_p1;
+layout(location=4) in vec2 a_next;
+uniform vec2 u_center;     // world point drawn at u_centerPx
+uniform vec2 u_centerPx;   // device px
+uniform float u_k;         // device px per world unit
+uniform vec2 u_viewport;   // device px
+uniform float u_hw;        // half stroke width, device px
+flat out vec2 v_a;
+flat out vec2 v_b;
+flat out vec2 v_p;
+flat out vec2 v_n;
+flat out vec2 v_has;       // (hasPrev, hasNext)
+const float MARK = 1e38;   // markers are ±3e38; real coordinates never get near
+vec2 toPx(vec2 w){ return (w - u_center) * u_k + u_centerPx; }
+void main(){
+  if (abs(a_p0.x) > MARK || abs(a_p1.x) > MARK || a_prev.x < -MARK || a_next.x < -MARK){
+    v_a = vec2(0.0); v_b = vec2(0.0); v_p = vec2(0.0); v_n = vec2(0.0); v_has = vec2(0.0);
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);   // outside the clip volume: no fragments
+    return;
+  }
+  bool hasP = a_prev.x < MARK, hasN = a_next.x < MARK;
+  vec2 a = toPx(a_p0), b = toPx(a_p1);
+  vec2 d = b - a;
+  float len = length(d);
+  vec2 dir = len > 1e-5 ? d / len : vec2(1.0, 0.0);
+  vec2 nrm = vec2(-dir.y, dir.x);
+  float pad = u_hw + 1.0;
+  vec2 p = (a_corner.x < 0.0 ? a : b) + dir * (a_corner.x * pad) + nrm * (a_corner.y * pad);
+  v_a = a; v_b = b;
+  v_p = hasP ? toPx(a_prev) : a;
+  v_n = hasN ? toPx(a_next) : b;
+  v_has = vec2(hasP ? 1.0 : 0.0, hasN ? 1.0 : 0.0);
+  vec2 clip = p / u_viewport * 2.0 - 1.0;
+  gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+}`;
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 u_viewport;
+uniform float u_hw;
+uniform vec4 u_col;        // premultiplied, thin-stroke fade included
+flat in vec2 v_a;
+flat in vec2 v_b;
+flat in vec2 v_p;
+flat in vec2 v_n;
+flat in vec2 v_has;
+out vec4 o;
+float segDist(vec2 q, vec2 a, vec2 b){
+  vec2 qa = q - a, ba = b - a;
+  float h = clamp(dot(qa, ba) / max(dot(ba, ba), 1e-12), 0.0, 1.0);
+  return length(qa - ba * h);
+}
+void main(){
+  // gl_FragCoord, not an interpolated varying: both segments of a pair must
+  // see the exact same pixel position, or a joint pixel could be drawn twice
+  // or not at all. The argument order of every segDist call is the same in
+  // both instances, so they agree on ties: the later segment owns them.
+  vec2 q = vec2(gl_FragCoord.x, u_viewport.y - gl_FragCoord.y);
+  float d = segDist(q, v_a, v_b);
+  // Exact 1px box-filter coverage of a stroke of half-width u_hw at distance
+  // d — correct for strokes thinner than a pixel too.
+  float cov = clamp(u_hw - d + 0.5, 0.0, 1.0) - clamp(-u_hw - d + 0.5, 0.0, 1.0);
+  if (cov <= 0.0) discard;
+  if (v_has.x > 0.5 && segDist(q, v_p, v_a) < d) discard;
+  if (v_has.y > 0.5 && segDist(q, v_b, v_n) <= d) discard;
+  o = u_col * cov;
+}`;
+
+// ---- G-Code Studio, verbatim ----
+const GCS_VERT = `#version 300 es
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec4 aSeg;
+uniform mat3 uMatrix;
+uniform vec2 uResolution;
+uniform float uHalfWidth;
+out vec2 vPos;
+flat out vec2 vA;
+flat out vec2 vB;
+void main() {
+  vec2 a = (uMatrix * vec3(aSeg.xy, 1.0)).xy;
+  vec2 b = (uMatrix * vec3(aSeg.zw, 1.0)).xy;
+  vec2 d = b - a;
+  float len = length(d);
+  vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+  vec2 nrm = vec2(-dir.y, dir.x);
+  float r = uHalfWidth + 1.0;
+  vec2 p = (aCorner.x < 0.0 ? a - dir * r : b + dir * r) + nrm * (aCorner.y * r);
+  vPos = p;
+  vA = a;
+  vB = b;
+  vec2 clip = p / uResolution * 2.0 - 1.0;
+  gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+}`;
+const GCS_FRAG = `#version 300 es
+precision highp float;
+uniform vec4 uColor;
+uniform float uHalfWidth;
+uniform float uDash;
+in vec2 vPos;
+flat in vec2 vA;
+flat in vec2 vB;
+out vec4 outColor;
+void main() {
+  vec2 pa = vPos - vA;
+  vec2 ba = vB - vA;
+  float l2 = dot(ba, ba);
+  float h = l2 > 0.0 ? clamp(dot(pa, ba) / l2, 0.0, 1.0) : 0.0;
+  float dist = length(pa - ba * h);
+  float alpha = clamp(uHalfWidth + 0.5 - dist, 0.0, 1.0);
+  if (uDash > 0.0 && mod(h * sqrt(l2), 2.0 * uDash) > uDash) discard;
+  if (alpha <= 0.0) discard;
+  outColor = uColor * alpha;
+}`;
+
+// ---- G-Code Studio + width fix: neighbours ----
+const FIXN_VERT = `#version 300 es
+layout(location = 0) in vec2 aCorner;
+layout(location = 1) in vec4 aSeg;
+layout(location = 2) in vec4 aNb;      // prev.xy, next.xy — the segment's own endpoint when missing
+uniform mat3 uMatrix;
+uniform vec2 uResolution;
+uniform float uHalfWidth;
+flat out vec2 vA;
+flat out vec2 vB;
+flat out vec2 vP;
+flat out vec2 vN;
+flat out vec2 vHas;
+void main() {
+  vec2 a = (uMatrix * vec3(aSeg.xy, 1.0)).xy;
+  vec2 b = (uMatrix * vec3(aSeg.zw, 1.0)).xy;
+  vP = (uMatrix * vec3(aNb.xy, 1.0)).xy;
+  vN = (uMatrix * vec3(aNb.zw, 1.0)).xy;
+  vHas = vec2(aNb.xy != aSeg.xy ? 1.0 : 0.0, aNb.zw != aSeg.zw ? 1.0 : 0.0);
+  vec2 d = b - a;
+  float len = length(d);
+  vec2 dir = len > 1e-4 ? d / len : vec2(1.0, 0.0);
+  vec2 nrm = vec2(-dir.y, dir.x);
+  float r = uHalfWidth + 1.0;
+  vec2 p = (aCorner.x < 0.0 ? a - dir * r : b + dir * r) + nrm * (aCorner.y * r);
+  vA = a;
+  vB = b;
+  vec2 clip = p / uResolution * 2.0 - 1.0;
+  gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+}`;
+const FIXN_FRAG = `#version 300 es
+precision highp float;
+uniform vec2 uResolution;
+uniform float uHalfWidth;
+uniform vec4 uColor;                   // premultiplied, thin-stroke fade included
+flat in vec2 vA;
+flat in vec2 vB;
+flat in vec2 vP;
+flat in vec2 vN;
+flat in vec2 vHas;
+out vec4 outColor;
+float segDist(vec2 q, vec2 a, vec2 b) {
+  vec2 qa = q - a, ba = b - a;
+  float h = clamp(dot(qa, ba) / max(dot(ba, ba), 1e-12), 0.0, 1.0);
+  return length(qa - ba * h);
+}
+void main() {
+  // gl_FragCoord so both segments of a pair see the same pixel position.
+  vec2 q = vec2(gl_FragCoord.x, uResolution.y - gl_FragCoord.y);
+  float d = segDist(q, vA, vB);
+  float cov = clamp(uHalfWidth + 0.5 - d, 0.0, 1.0) - clamp(-uHalfWidth + 0.5 - d, 0.0, 1.0);
+  if (cov <= 0.0) discard;
+  if (vHas.x > 0.5 && segDist(q, vP, vA) < d) discard;
+  if (vHas.y > 0.5 && segDist(q, vB, vN) <= d) discard;
+  outColor = uColor * cov;
+}`;
+
+// ---- G-Code Studio + width fix: union per pen ----
+const UNION_FRAG = `#version 300 es
+precision highp float;
+uniform float uHalfWidth;
+in vec2 vPos;
+flat in vec2 vA;
+flat in vec2 vB;
+out vec4 outColor;
+void main() {
+  vec2 pa = vPos - vA;
+  vec2 ba = vB - vA;
+  float l2 = dot(ba, ba);
+  float h = l2 > 0.0 ? clamp(dot(pa, ba) / l2, 0.0, 1.0) : 0.0;
+  float d = length(pa - ba * h);
+  float cov = clamp(uHalfWidth + 0.5 - d, 0.0, 1.0) - clamp(-uHalfWidth + 0.5 - d, 0.0, 1.0);
+  if (cov <= 0.0) discard;
+  outColor = vec4(cov);
+}`;
+const COMP_VERT = `#version 300 es
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));   // one triangle over the screen
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const COMP_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D uCov;
+uniform vec4 uColor;                   // premultiplied, thin-stroke fade included
+out vec4 outColor;
+void main() {
+  float c = texelFetch(uCov, ivec2(gl_FragCoord.xy), 0).r;
+  if (c <= 0.0) discard;
+  outColor = uColor * c;
+}`;
+
+/* ------------------------------ WebGL setup ------------------------------ */
+let prog, vao, ptGpu, U = {}, timerExt = null;
+let gcsProg, gcsVao, gcsBuf, GU = {}, gcsRuns = [], gcsSegCount = 0;
+let fixnProg, fixnVao, nbBuf, NU = {}, unionProg, UU = {}, compProg, CU = {}, emptyVao;
+let covTex = null, covFbo = null, covW = 0, covH = 0;
+const pendingQ = []; let gpuMs = null, jsDrawMs = 0;
+
+function compile(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function link(vs, fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+const uniforms = (p, names, into) => { for (const n of names) into[n] = gl.getUniformLocation(p, n); };
+function initGl(){
+  prog = link(VS, FS);                 uniforms(prog, ['u_center','u_centerPx','u_k','u_viewport','u_hw','u_col'], U);
+  gcsProg = link(GCS_VERT, GCS_FRAG);  uniforms(gcsProg, ['uMatrix','uResolution','uHalfWidth','uColor','uDash'], GU);
+  fixnProg = link(FIXN_VERT, FIXN_FRAG); uniforms(fixnProg, ['uMatrix','uResolution','uHalfWidth','uColor'], NU);
+  unionProg = link(GCS_VERT, UNION_FRAG); uniforms(unionProg, ['uMatrix','uResolution','uHalfWidth'], UU);
+  compProg = link(COMP_VERT, COMP_FRAG); uniforms(compProg, ['uCov','uColor'], CU);
+
+  const cb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, cb);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  // One VAO per renderer: location 0 is always the quad corner; the instance
+  // attributes' offsets are set per style run in the draw functions.
+  const makeVao = instanceLocs => {
+    const v = gl.createVertexArray(); gl.bindVertexArray(v);
+    gl.bindBuffer(gl.ARRAY_BUFFER, cb);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    for (const L of instanceLocs){ gl.enableVertexAttribArray(L); gl.vertexAttribDivisor(L, 1); }
+    gl.bindVertexArray(null);
+    return v;
+  };
+  vao = makeVao([1, 2, 3, 4]);   ptGpu = gl.createBuffer();   // v3: prev, p0, p1, next from one point buffer
+  gcsVao = makeVao([1]);         gcsBuf = gl.createBuffer();  // G-Code Studio + union: aSeg
+  fixnVao = makeVao([1, 2]);     nbBuf = gl.createBuffer();   // neighbours: aSeg, aNb
+  emptyVao = gl.createVertexArray();                          // the composite's full-screen triangle
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
+}
+function upload(points, n){
+  gl.bindBuffer(gl.ARRAY_BUFFER, ptGpu);
+  gl.bufferData(gl.ARRAY_BUFFER, points.subarray(0, n * 2), gl.STATIC_DRAW);
+  ptCount = n;
+  // G-Code Studio's independent segments, decoded from the stream with the
+  // v3 vertex shader's own rules; the neighbour variant gets the same
+  // segments plus prev/next (its own endpoint where the polyline has none).
+  const M = 1e38, segs = new Float32Array(segN * 4), nb = new Float32Array(segN * 8);
+  let s = 0, o = 0;
+  gcsRuns = runs.map(run => {
+    const first = s / 4;
+    for (let i = run.start; i < run.end - 3; i++){
+      const px = points[2*i], ax = points[2*i+2], bx = points[2*i+4], nx = points[2*i+6];
+      if (Math.abs(ax) > M || Math.abs(bx) > M || px < -M || nx < -M) continue;
+      const py = points[2*i+1], ay = points[2*i+3], by = points[2*i+5], ny = points[2*i+7];
+      segs[s] = ax; segs[s+1] = ay; segs[s+2] = bx; segs[s+3] = by; s += 4;
+      const hasP = px < M, hasN = nx < M;
+      nb[o] = ax; nb[o+1] = ay; nb[o+2] = bx; nb[o+3] = by;
+      nb[o+4] = hasP ? px : ax; nb[o+5] = hasP ? py : ay;
+      nb[o+6] = hasN ? nx : bx; nb[o+7] = hasN ? ny : by;
+      o += 8;
+    }
+    return { style: run.style, first, count: s / 4 - first };
+  });
+  gcsSegCount = s / 4;
+  gl.bindBuffer(gl.ARRAY_BUFFER, gcsBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, segs.subarray(0, s), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, nbBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, nb.subarray(0, o), gl.STATIC_DRAW);
+}
+function resizeCanvas(){
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(pane.clientWidth * dpr)), h = Math.max(1, Math.round(pane.clientHeight * dpr));
+  if (canvas.width !== w || canvas.height !== h){ canvas.width = w; canvas.height = h; }
+}
+
+/* ------------------------------ drawing ------------------------------ */
+// world -> device px as G-Code Studio's column-major mat3:
+// (w - wc) * k + pc  ==  w * k + (pc - wc * k)
+const viewMat3 = (k, wcx, wcy, pcx, pcy, dpr) => new Float32Array([k, 0, 0, 0, k, 0, pcx * dpr - wcx * k, pcy * dpr - wcy * k, 1]);
+// The width fix: below 1 device px, draw 1 px and fade instead of thickening.
+// The fade is (width / 1px) ^ gamma: gamma 1 keeps the ink exact per line,
+// lower values keep thin lines darker (0 = no fade at all). Exact reads as
+// too light once lines pile up, since union per pen keeps only the darkest
+// line in a pixel and the fade applies after that.
+function fadedPen(s, k){
+  const minW = $('hairline').checked ? 1 : 0;
+  let w = s.w * k, fade = 1;
+  if (w < minW){ fade = Math.pow(w / minW, +$('fadeGamma').value); w = minW; }
+  const al = s.a * fade;
+  return { hw: w / 2, col: [s.r * al, s.g * al, s.b * al, al] };
+}
+function drawV3(k, wcx, wcy, pcx, pcy, dpr){
+  gl.useProgram(prog);
+  gl.uniform2f(U.u_center, wcx, wcy);
+  gl.uniform2f(U.u_centerPx, pcx * dpr, pcy * dpr);
+  gl.uniform1f(U.u_k, k);
+  gl.uniform2f(U.u_viewport, canvas.width, canvas.height);
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, ptGpu);
+  for (const run of runs){
+    const n = run.end - run.start - 3;
+    if (n <= 0) continue;
+    const p = fadedPen(styles[run.style], k);
+    gl.uniform1f(U.u_hw, p.hw);
+    gl.uniform4fv(U.u_col, p.col);
+    const base = run.start * 8;
+    for (let L = 1; L <= 4; L++) gl.vertexAttribPointer(L, 2, gl.FLOAT, false, 8, base + (L - 1) * 8);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+  }
+  gl.bindVertexArray(null);
+}
+// G-Code Studio's render(), minus the items/overlay bookkeeping: one matrix,
+// then per pen a half width of max(1 CSS px, pen width) and an opaque colour.
+function drawGcs(mat, dpr){
+  gl.useProgram(gcsProg);
+  gl.uniform2f(GU.uResolution, canvas.width, canvas.height);
+  gl.uniformMatrix3fv(GU.uMatrix, false, mat);
+  gl.uniform1f(GU.uDash, 0);
+  gl.bindVertexArray(gcsVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gcsBuf);
+  const k = mat[0];
+  for (const run of gcsRuns){
+    if (!run.count) continue;
+    const s = styles[run.style];
+    gl.uniform1f(GU.uHalfWidth, Math.max(dpr, s.w * k) / 2);
+    gl.uniform4f(GU.uColor, s.r * s.a, s.g * s.a, s.b * s.a, s.a);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, run.first * 16);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
+  }
+  gl.bindVertexArray(null);
+}
+function drawFixN(mat){
+  gl.useProgram(fixnProg);
+  gl.uniform2f(NU.uResolution, canvas.width, canvas.height);
+  gl.uniformMatrix3fv(NU.uMatrix, false, mat);
+  gl.bindVertexArray(fixnVao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, nbBuf);
+  const k = mat[0];
+  for (const run of gcsRuns){
+    if (!run.count) continue;
+    const p = fadedPen(styles[run.style], k);
+    gl.uniform1f(NU.uHalfWidth, p.hw);
+    gl.uniform4fv(NU.uColor, p.col);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, run.first * 32);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, run.first * 32 + 16);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
+  }
+  gl.bindVertexArray(null);
+}
+function ensureCoverageTarget(){
+  if (covTex && covW === canvas.width && covH === canvas.height) return;
+  if (covTex){ gl.deleteTexture(covTex); gl.deleteFramebuffer(covFbo); }
+  covW = canvas.width; covH = canvas.height;
+  covTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, covTex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R8, covW, covH);
+  for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
+  covFbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, covFbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, covTex, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) console.warn('coverage framebuffer incomplete');
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+function drawFixU(mat){
+  ensureCoverageTarget();
+  const k = mat[0];
+  for (const run of gcsRuns){
+    if (!run.count) continue;
+    const p = fadedPen(styles[run.style], k);
+    // 1. this pen's coverage, MAX-blended: overlaps never add up
+    gl.bindFramebuffer(gl.FRAMEBUFFER, covFbo);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(unionProg);
+    gl.uniform2f(UU.uResolution, canvas.width, canvas.height);
+    gl.uniformMatrix3fv(UU.uMatrix, false, mat);
+    gl.uniform1f(UU.uHalfWidth, p.hw);
+    gl.bindVertexArray(gcsVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gcsBuf);
+    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 16, run.first * 16);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, run.count);
+    // 2. composite it once in the pen's colour
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(compProg);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, covTex);
+    gl.uniform1i(CU.uCov, 0);
+    gl.uniform4fv(CU.uColor, p.col);
+    gl.bindVertexArray(emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  gl.bindVertexArray(null);
+}
+function draw(){
+  resizeCanvas();
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  if (!runs.length) return;
+  const dpr = window.devicePixelRatio || 1, r = sheetRect(), k = r.ppu * dpr;
+  // Anchor the transform at the world point under the pane centre, so the
+  // float32 intermediates stay small around whatever is on screen (v3).
+  const pcx = pane.clientWidth / 2, pcy = pane.clientHeight / 2;
+  const wcx = vb.x + (pcx - r.x) / r.ppu, wcy = vb.y + (pcy - r.y) / r.ppu;
+  // Clip to the page, like the SVG's own viewport does.
+  const x0 = Math.max(0, Math.round(r.x * dpr)), y0 = Math.max(0, Math.round(r.y * dpr));
+  const x1 = Math.min(canvas.width, Math.round((r.x + r.w) * dpr)), y1 = Math.min(canvas.height, Math.round((r.y + r.h) * dpr));
+  if (x1 <= x0 || y1 <= y0) return;
+  if ($('skipDraw').checked) return;
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(x0, canvas.height - y1, x1 - x0, y1 - y0);
+  let q = null;
+  if (timerExt && pendingQ.length < 4){ q = gl.createQuery(); gl.beginQuery(timerExt.TIME_ELAPSED_EXT, q); }
+  const rdr = $('renderer').value;
+  if (rdr === 'v3') drawV3(k, wcx, wcy, pcx, pcy, dpr);
+  else {
+    const mat = viewMat3(k, wcx, wcy, pcx, pcy, dpr);
+    if (rdr === 'gcs') drawGcs(mat, dpr);
+    else if (rdr === 'fixn') drawFixN(mat);
+    else drawFixU(mat);
+  }
+  if (q){ gl.endQuery(timerExt.TIME_ELAPSED_EXT); pendingQ.push(q); }
+  gl.disable(gl.SCISSOR_TEST);
+}
+function pollQueries(){
+  while (pendingQ.length){
+    const q = pendingQ[0];
+    if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+    const disjoint = gl.getParameter(timerExt.GPU_DISJOINT_EXT);
+    const ns = gl.getQueryParameter(q, gl.QUERY_RESULT);
+    pendingQ.shift(); gl.deleteQuery(q);
+    if (!disjoint) gpuMs = ns / 1e6;
+  }
+}
+
+/* -------------------------- view (as in the app) -------------------------- */
+function baseSize(){
+  const W = Math.max(20, pane.clientWidth - 20), H = Math.max(20, pane.clientHeight - 20);
+  const s = Math.min(W / vb.w, H / vb.h);
+  return { s, w: vb.w * s, h: vb.h * s };
+}
+function sheetRect(){
+  const b = baseSize(), w = b.w * view.z, h = b.h * view.z;
+  const cx = pane.clientWidth / 2 + view.tx, cy = pane.clientHeight / 2 + view.ty;
+  return { x: cx - w / 2, y: cy - h / 2, w, h, ppu: b.s * view.z };
+}
+function placeBox(el, r){
+  el.style.left = r.x.toFixed(1) + 'px'; el.style.top = r.y.toFixed(1) + 'px';
+  el.style.width = r.w.toFixed(1) + 'px'; el.style.height = r.h.toFixed(1) + 'px';
+}
+function apply(){
+  const r = sheetRect();
+  placeBox(paperEl, r);
+  if (mode === 'svg') placeBox(sheetEl, r);
+  dirty = true;
+}
+function fit(){ view.z = 1; view.tx = 0; view.ty = 0; apply(); }
+function setMode(m){
+  mode = m;
+  $('modeGl').classList.toggle('on', m === 'gl');
+  $('modeSvg').classList.toggle('on', m === 'svg');
+  canvas.style.display = m === 'gl' ? 'block' : 'none';
+  sheetEl.style.display = m === 'svg' ? 'block' : 'none';
+  interact.length = 0;
+  apply();
+}
+
+/* ---------------------------- SVG -> point streams ---------------------------- */
+const MARK_BREAK = 3e38, MARK_RING = -3e38;
+let ptBuf = new Float32Array(1 << 21), ptN = 0, segN = 0;
+function pushPt(x, y){
+  if (2 * ptN + 2 > ptBuf.length){ const nb = new Float32Array(ptBuf.length * 2); nb.set(ptBuf); ptBuf = nb; }
+  ptBuf[2 * ptN] = x; ptBuf[2 * ptN + 1] = y; ptN++;
+}
+// Consecutive elements with the same style share one run (one draw call);
+// runs are drawn in document order.
+function useStyle(si){
+  const last = runs[runs.length - 1];
+  if (last && last.style === si) return;
+  if (last) last.end = ptN;
+  runs.push({ style: si, start: ptN, end: ptN });
+  pushPt(MARK_BREAK, MARK_BREAK);
+}
+function cubic(p, x0, y0, x1, y1, x2, y2, x3, y3, tol){
+  const ddx = Math.max(Math.abs(x0 - 2*x1 + x2), Math.abs(x1 - 2*x2 + x3));
+  const ddy = Math.max(Math.abs(y0 - 2*y1 + y2), Math.abs(y1 - 2*y2 + y3));
+  const n = Math.min(256, Math.max(1, Math.ceil(Math.sqrt(0.75 * Math.hypot(ddx, ddy) / tol))));
+  for (let k = 1; k <= n; k++){
+    const t = k / n, u = 1 - t, a = u*u*u, b = 3*u*u*t, c = 3*u*t*t, d = t*t*t;
+    p.push(a*x0 + b*x1 + c*x2 + d*x3, a*y0 + b*y1 + c*y2 + d*y3);
+  }
+}
+function quad(p, x0, y0, x1, y1, x2, y2, tol){
+  const n = Math.min(256, Math.max(1, Math.ceil(Math.sqrt(0.25 * Math.hypot(x0 - 2*x1 + x2, y0 - 2*y1 + y2) / tol))));
+  for (let k = 1; k <= n; k++){
+    const t = k / n, u = 1 - t;
+    p.push(u*u*x0 + 2*u*t*x1 + t*t*x2, u*u*y0 + 2*u*t*y1 + t*t*y2);
+  }
+}
+function arcStepCount(r, sweep, tol){
+  const step = 2 * Math.acos(Math.max(-1, 1 - tol / Math.max(r, 1e-9)));
+  return Math.min(1024, Math.max(1, Math.ceil(Math.abs(sweep) / Math.max(step, 1e-6))));
+}
+function arc(p, x1, y1, rx, ry, phiDeg, fa, fs, x2, y2, tol){
+  if (x1 === x2 && y1 === y2) return;
+  rx = Math.abs(rx); ry = Math.abs(ry);
+  if (!rx || !ry){ p.push(x2, y2); return; }
+  const phi = phiDeg * Math.PI / 180, c = Math.cos(phi), s = Math.sin(phi);
+  const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
+  const x1p = c*dx + s*dy, y1p = -s*dx + c*dy;
+  const lam = x1p*x1p/(rx*rx) + y1p*y1p/(ry*ry);
+  if (lam > 1){ const sl = Math.sqrt(lam); rx *= sl; ry *= sl; }
+  const num = rx*rx*ry*ry - rx*rx*y1p*y1p - ry*ry*x1p*x1p, den = rx*rx*y1p*y1p + ry*ry*x1p*x1p;
+  let co = Math.sqrt(Math.max(0, num / den)); if (fa === fs) co = -co;
+  const cxp = co * rx * y1p / ry, cyp = -co * ry * x1p / rx;
+  const cx = c*cxp - s*cyp + (x1 + x2) / 2, cy = s*cxp + c*cyp + (y1 + y2) / 2;
+  const ang = (ux, uy, vx, vy) => Math.atan2(ux*vy - uy*vx, ux*vx + uy*vy);
+  const t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+  let dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+  if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
+  const n = arcStepCount(Math.max(rx, ry), dt, tol);
+  for (let k = 1; k < n; k++){
+    const t = t1 + dt * k / n, ex = rx * Math.cos(t), ey = ry * Math.sin(t);
+    p.push(c*ex - s*ey + cx, s*ex + c*ey + cy);
+  }
+  p.push(x2, y2);
+}
+// d string -> subpaths [{pts, closed, drew}] in the element's local space.
+function parsePathD(d, tol, subs){
+  const n = d.length; let i = 0;
+  const ws = () => { while (i < n){ const c = d.charCodeAt(i); if (c === 32 || c === 44 || c === 9 || c === 10 || c === 13 || c === 12) i++; else break; } };
+  const num = () => {
+    ws(); const s = i; let c = d.charCodeAt(i);
+    if (c === 43 || c === 45) i++;
+    let dig = false, dot = false;
+    while (i < n){ c = d.charCodeAt(i); if (c >= 48 && c <= 57){ i++; dig = true; } else if (c === 46 && !dot){ dot = true; i++; } else break; }
+    if (!dig){ i = s; return NaN; }
+    c = d.charCodeAt(i);
+    if (c === 101 || c === 69){
+      const e = i; i++; c = d.charCodeAt(i); if (c === 43 || c === 45) i++;
+      let ed = false; while (i < n){ c = d.charCodeAt(i); if (c >= 48 && c <= 57){ i++; ed = true; } else break; }
+      if (!ed) i = e;
+    }
+    return +d.slice(s, i);
+  };
+  const flag = () => { ws(); const c = d.charCodeAt(i); if (c === 48 || c === 49){ i++; return c === 49 ? 1 : 0; } return NaN; };
+  const numAhead = () => { ws(); if (i >= n) return false; const c = d.charCodeAt(i); return (c >= 48 && c <= 57) || c === 43 || c === 45 || c === 46; };
+  let cmd = '', x = 0, y = 0, sx = 0, sy = 0, cx = 0, cy = 0, qx = 0, qy = 0, last = '', cur = null;
+  const ensure = () => { if (!cur){ cur = { pts: [x, y], closed: false, drew: false }; subs.push(cur); } cur.drew = true; return cur.pts; };
+  for (;;){
+    ws(); if (i >= n) break;
+    const ch = d[i];
+    if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')){ cmd = ch; i++; }
+    else if (!cmd || cmd === 'Z' || cmd === 'z' || !numAhead()) break;
+    const rel = cmd >= 'a', ox = rel ? x : 0, oy = rel ? y : 0;
+    switch (cmd){
+      case 'M': case 'm': {
+        const a = num(), b = num(); if (isNaN(a + b)) return;
+        x = ox + a; y = oy + b; sx = x; sy = y;
+        cur = { pts: [x, y], closed: false, drew: false }; subs.push(cur);
+        cmd = rel ? 'l' : 'L'; last = 'M'; break;
+      }
+      case 'L': case 'l': { const a = num(), b = num(); if (isNaN(a + b)) return; const p = ensure(); x = ox + a; y = oy + b; p.push(x, y); last = 'L'; break; }
+      case 'H': case 'h': { const a = num(); if (isNaN(a)) return; const p = ensure(); x = ox + a; p.push(x, y); last = 'L'; break; }
+      case 'V': case 'v': { const a = num(); if (isNaN(a)) return; const p = ensure(); y = oy + a; p.push(x, y); last = 'L'; break; }
+      case 'C': case 'c': {
+        const x1 = ox + num(), y1 = oy + num(), x2 = ox + num(), y2 = oy + num(), ex = ox + num(), ey = oy + num();
+        if (isNaN(x1 + y1 + x2 + y2 + ex + ey)) return;
+        cubic(ensure(), x, y, x1, y1, x2, y2, ex, ey, tol); cx = x2; cy = y2; x = ex; y = ey; last = 'C'; break;
+      }
+      case 'S': case 's': {
+        const x1 = last === 'C' ? 2*x - cx : x, y1 = last === 'C' ? 2*y - cy : y;
+        const x2 = ox + num(), y2 = oy + num(), ex = ox + num(), ey = oy + num();
+        if (isNaN(x2 + y2 + ex + ey)) return;
+        cubic(ensure(), x, y, x1, y1, x2, y2, ex, ey, tol); cx = x2; cy = y2; x = ex; y = ey; last = 'C'; break;
+      }
+      case 'Q': case 'q': {
+        const x1 = ox + num(), y1 = oy + num(), ex = ox + num(), ey = oy + num();
+        if (isNaN(x1 + y1 + ex + ey)) return;
+        quad(ensure(), x, y, x1, y1, ex, ey, tol); qx = x1; qy = y1; x = ex; y = ey; last = 'Q'; break;
+      }
+      case 'T': case 't': {
+        const x1 = last === 'Q' ? 2*x - qx : x, y1 = last === 'Q' ? 2*y - qy : y;
+        const ex = ox + num(), ey = oy + num(); if (isNaN(ex + ey)) return;
+        quad(ensure(), x, y, x1, y1, ex, ey, tol); qx = x1; qy = y1; x = ex; y = ey; last = 'Q'; break;
+      }
+      case 'A': case 'a': {
+        const rx = num(), ry = num(), rot = num(), fa = flag(), fs = flag(), ex = ox + num(), ey = oy + num();
+        if (isNaN(rx + ry + rot + fa + fs + ex + ey)) return;
+        arc(ensure(), x, y, rx, ry, rot, fa, fs, ex, ey, tol); x = ex; y = ey; last = 'A'; break;
+      }
+      case 'Z': case 'z': { if (cur){ cur.closed = true; cur.drew = true; } x = sx; y = sy; cur = null; last = 'Z'; break; }
+      default: return;
+    }
+  }
+}
+function ellipsePts(cx, cy, rx, ry, tol){
+  const n = Math.max(8, arcStepCount(Math.max(rx, ry), 2 * Math.PI, tol)), p = [];
+  for (let k = 0; k < n; k++){ const t = 2 * Math.PI * k / n; p.push(cx + rx * Math.cos(t), cy + ry * Math.sin(t)); }
+  return p;
+}
+function subpathsOf(el, tol){
+  const tag = el.localName, subs = [];
+  const v = a => el[a].baseVal.value;
+  switch (tag){
+    case 'path': parsePathD(el.getAttribute('d') || '', tol, subs); break;
+    case 'line': subs.push({ pts: [v('x1'), v('y1'), v('x2'), v('y2')], closed: false, drew: true }); break;
+    case 'polyline': case 'polygon': {
+      const pl = el.points, p = [];
+      for (let j = 0; j < pl.numberOfItems; j++){ const q = pl.getItem(j); p.push(q.x, q.y); }
+      if (p.length >= 2) subs.push({ pts: p, closed: tag === 'polygon', drew: true });
+      break;
+    }
+    case 'rect': {
+      const x = v('x'), y = v('y'), w = v('width'), h = v('height');
+      if (w > 0 && h > 0) subs.push({ pts: [x, y, x + w, y, x + w, y + h, x, y + h], closed: true, drew: true });
+      break;
+    }
+    case 'circle': { const r = v('r'); if (r > 0) subs.push({ pts: ellipsePts(v('cx'), v('cy'), r, r, tol), closed: true, drew: true }); break; }
+    case 'ellipse': { const rx = v('rx'), ry = v('ry'); if (rx > 0 && ry > 0) subs.push({ pts: ellipsePts(v('cx'), v('cy'), rx, ry, tol), closed: true, drew: true }); break; }
+  }
+  return subs.filter(s => s.drew);
+}
+function dashSplit(pts, closed, pat, out){
+  const P = closed ? pts.concat([pts[0], pts[1]]) : pts;
+  let pi = 0, rem = pat[0], on = true, cur = [P[0], P[1]];
+  for (let j = 2; j < P.length; j += 2){
+    const ax = P[j-2], ay = P[j-1], bx = P[j], by = P[j+1];
+    const L = Math.hypot(bx - ax, by - ay); if (L === 0) continue;
+    let pos = 0;
+    while (L - pos > rem){
+      pos += rem; const t = pos / L, px = ax + (bx - ax) * t, py = ay + (by - ay) * t;
+      if (on){ cur.push(px, py); out.push(cur); cur = null; } else cur = [px, py];
+      on = !on; pi = (pi + 1) % pat.length; rem = pat[pi];
+    }
+    rem -= L - pos;
+    if (on) cur.push(bx, by);
+  }
+  if (on && cur && cur.length >= 2) out.push(cur);
+}
+function polyLen(pts, closed){
+  let L = 0; for (let j = 2; j < pts.length; j += 2) L += Math.hypot(pts[j] - pts[j-2], pts[j+1] - pts[j-1]);
+  if (closed) L += Math.hypot(pts[0] - pts[pts.length-2], pts[1] - pts[pts.length-1]);
+  return L;
+}
+// Transform, drop consecutive duplicates (in float32, as the GPU will see
+// them), then append the polyline to the current run's point stream.
+const f32 = Math.fround;
+function emitPolyline(pts, closed, m){
+  const a = m.a, b = m.b, c = m.c, d = m.d, e = m.e, f = m.f;
+  const Q = [];
+  for (let j = 0; j < pts.length; j += 2){
+    const qx = f32(a*pts[j] + c*pts[j+1] + e), qy = f32(b*pts[j] + d*pts[j+1] + f);
+    const k = Q.length;
+    if (k && Q[k-2] === qx && Q[k-1] === qy) continue;
+    Q.push(qx, qy);
+  }
+  let n = Q.length / 2;
+  if (n === 1){   // zero-length subpath: a round-capped dot, as SVG draws it
+    pushPt(Q[0], Q[1]); pushPt(Q[0], Q[1]); pushPt(MARK_BREAK, MARK_BREAK); segN++;
+    return;
+  }
+  if (closed){
+    if (Q[0] !== Q[2*n-2] || Q[1] !== Q[2*n-1]){ Q.push(Q[0], Q[1]); n++; }
+    if (n < 4) closed = false;   // a ring needs at least 3 distinct points to wrap
+  }
+  if (!closed){
+    for (let j = 0; j < n; j++) pushPt(Q[2*j], Q[2*j+1]);
+    pushPt(MARK_BREAK, MARK_BREAK);
+  } else {
+    pushPt(MARK_RING, MARK_RING);
+    pushPt(Q[2*n-4], Q[2*n-3]);                 // P(n-2): the first segment's prev
+    for (let j = 0; j < n; j++) pushPt(Q[2*j], Q[2*j+1]);
+    pushPt(Q[2], Q[3]);                         // P1: the last segment's next
+    pushPt(MARK_RING, MARK_RING);
+    pushPt(MARK_BREAK, MARK_BREAK);
+  }
+  segN += n - 1;
+}
+function parseColor(str){
+  const m = String(str).match(/-?[\d.]+/g);
+  if (!m || m.length < 3) return { r: 0, g: 0, b: 0, a: 1 };
+  return { r: +m[0] / 255, g: +m[1] / 255, b: +m[2] / 255, a: m.length > 3 ? +m[3] : 1 };
+}
+
+function loadSvgText(text, name){
+  lastText = text; lastName = name;
+  $('msg').textContent = 'Parsing ' + name + '…';
+  $('msg').style.display = 'flex';
+  setTimeout(() => {
+    try { loadSvgNow(text, name); $('msg').style.display = 'none'; }
+    catch (err){ console.error(err); $('msg').textContent = 'Could not load: ' + err.message; }
+  }, 30);
+}
+function loadSvgNow(text, name){
+  const t0 = performance.now();
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
+  if (doc.querySelector('parsererror')) throw new Error('not a valid SVG');
+  const svg = document.importNode(doc.documentElement, true);
+  if (svg.localName !== 'svg') throw new Error('root element is not <svg>');
+  host.replaceChildren(svg);
+  const b = svg.viewBox && svg.viewBox.baseVal;
+  if (b && b.width > 0 && b.height > 0) vb = { x: b.x, y: b.y, w: b.width, h: b.height };
+  else {
+    const w = parseFloat(svg.getAttribute('width')) || 1000, h = parseFloat(svg.getAttribute('height')) || 1000;
+    vb = { x: 0, y: 0, w, h }; svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+  }
+  // Viewport = viewBox size in px, so element->root-user-space is free of any viewBox scaling quirks.
+  svg.setAttribute('width', vb.w); svg.setAttribute('height', vb.h);
+  svg.setAttribute('preserveAspectRatio', 'none');
+
+  // Curve flattening tolerance, in world units.
+  const dpr = window.devicePixelRatio || 1;
+  tolWorld = $('curveTol').value === 'px' ? 0.3 / (baseSize().s * maxZoom * dpr) : +$('curveTol').value;
+
+  const rootInv = svg.getScreenCTM().inverse();
+  const styleIdx = new Map(), hiddenMemo = new Map(), opMemo = new Map();
+  const hidden = node => {
+    if (!node || node === svg) return false;
+    if (hiddenMemo.has(node)) return hiddenMemo.get(node);
+    const h = getComputedStyle(node).display === 'none' || hidden(node.parentNode);
+    hiddenMemo.set(node, h); return h;
+  };
+  const opacity = node => {
+    if (!node || node.nodeType !== 1) return 1;
+    if (opMemo.has(node)) return opMemo.get(node);
+    const o = (parseFloat(getComputedStyle(node).opacity) || 0) * (node === svg ? 1 : opacity(node.parentNode));
+    opMemo.set(node, o); return o;
+  };
+  ptN = 0; segN = 0; elemCount = 0; runs = []; styles = [];
+  for (const el of svg.querySelectorAll('path,line,polyline,polygon,rect,circle,ellipse')){
+    if (el.closest('defs,clipPath,mask,marker,pattern,symbol')) continue;
+    if (hidden(el)) continue;
+    const cs = getComputedStyle(el);
+    if (!cs.stroke || cs.stroke === 'none') continue;
+    const sw = parseFloat(cs.strokeWidth); if (!(sw > 0)) continue;
+    const ctm = el.getScreenCTM(); if (!ctm) continue;
+    const m = rootInv.multiply(ctm);
+    const scale = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) || 1;
+    const col = parseColor(cs.stroke.startsWith('url') ? 'rgb(0,0,0)' : cs.stroke);
+    col.a *= (parseFloat(cs.strokeOpacity) || 1) * opacity(el);
+    const wWorld = sw * scale;
+    const key = [col.r, col.g, col.b, col.a, wWorld].map(v => v.toFixed(5)).join(',');
+    let si = styleIdx.get(key);
+    if (si === undefined){ si = styles.length; styles.push({ ...col, w: wWorld }); styleIdx.set(key, si); }
+    const subs = subpathsOf(el, tolWorld / scale);
+    if (!subs.length) continue;
+    let pat = null;
+    if (cs.strokeDasharray && cs.strokeDasharray !== 'none'){
+      pat = cs.strokeDasharray.split(/[\s,]+/).map(parseFloat).filter(v => v >= 0);
+      if (pat.length % 2) pat = pat.concat(pat);
+      const sum = pat.reduce((s, v) => s + v, 0);
+      const total = subs.reduce((s, p) => s + polyLen(p.pts, p.closed), 0);
+      if (!(sum > 0) || total / sum > 5e6) pat = null;
+    }
+    useStyle(si);
+    for (const sp of subs){
+      if (pat){ const parts = []; dashSplit(sp.pts, sp.closed, pat, parts); for (const q of parts) emitPolyline(q, false, m); }
+      else emitPolyline(sp.pts, sp.closed, m);
+    }
+    elemCount++;
+  }
+  if (runs.length) runs[runs.length - 1].end = ptN;
+  upload(ptBuf, ptN);
+  segCount = segN;
+  ptBuf = new Float32Array(1 << 21);   // let the big build buffer go once it is on the GPU
+
+  // The same SVG node becomes the "SVG (app's way)" mode's sheet.
+  svg.setAttribute('width', '100%'); svg.setAttribute('height', '100%');
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  sheetEl.replaceChildren(svg);
+  parseMs = performance.now() - t0;
+  fileName = name; benchReport = ''; interact.length = 0;
+  fit();
+}
+
+/* ------------------------------ demo scene ------------------------------ */
+function demoSvg(){
+  let seed = 12345; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const f = v => v.toFixed(3), W = 420, H = 297, out = [];
+  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}">`);
+  // Hatch inside a disc (lines)
+  let d = '';
+  for (let i = 0; i < 5000; i++){
+    const yy = 30 + i * (240 / 5000), dy = yy - 150;
+    if (Math.abs(dy) >= 120) continue;
+    const dx = Math.sqrt(120 * 120 - dy * dy) * (0.85 + 0.15 * Math.sin(i * 0.05));
+    d += `M${f(140 - dx)} ${f(yy)}L${f(140 + dx)} ${f(yy)}`;
+  }
+  out.push(`<path d="${d}" fill="none" stroke="#111" stroke-width="0.25" stroke-linecap="round"/>`);
+  // Halftone: rings as arcs
+  d = '';
+  for (let gx = 0; gx < 64; gx++) for (let gy = 0; gy < 100; gy++){
+    const x = 272 + gx * 2.2, y = 25 + gy * 2.5;
+    const r = 1.05 * (0.5 + 0.5 * Math.sin(gx * 0.09) * Math.cos(gy * 0.06));
+    for (let rr = r; rr > 0.08; rr -= 0.3) d += `M${f(x + rr)} ${f(y)}a${f(rr)} ${f(rr)} 0 1 0 ${f(-2 * rr)} 0a${f(rr)} ${f(rr)} 0 1 0 ${f(2 * rr)} 0`;
+  }
+  out.push(`<path d="${d}" fill="none" stroke="#1f5fbf" stroke-width="0.3" stroke-linecap="round"/>`);
+  // Stipple: zero-length subpaths (round-capped dots)
+  d = '';
+  for (let i = 0; i < 40000; i++){
+    const x = 15 + rnd() * 250, y = 260 + rnd() * 28;
+    if (rnd() < (x - 15) / 250) d += `M${f(x)} ${f(y)}l0 0`;
+  }
+  out.push(`<path d="${d}" fill="none" stroke="#c2362b" stroke-width="0.5" stroke-linecap="round"/>`);
+  // Flow: chains of cubic Béziers
+  d = '';
+  for (let s = 0; s < 900; s++){
+    let x = 15 + rnd() * 250, y = 15 + rnd() * 240;
+    d += `M${f(x)} ${f(y)}`;
+    for (let k = 0; k < 16; k++){
+      const a = Math.sin(x * 0.03) + Math.cos(y * 0.025), ex = x + 4 * Math.cos(a), ey = y + 4 * Math.sin(a);
+      d += `C${f(x + 1.5 * Math.cos(a + 0.4))} ${f(y + 1.5 * Math.sin(a + 0.4))} ${f(ex - 1.5 * Math.cos(a - 0.4))} ${f(ey - 1.5 * Math.sin(a - 0.4))} ${f(ex)} ${f(ey)}`;
+      x = ex; y = ey;
+    }
+  }
+  out.push(`<path d="${d}" fill="none" stroke="#2e8b57" stroke-width="0.2" stroke-linecap="round" stroke-linejoin="round"/>`);
+  // Dashed frame, to exercise dash splitting
+  out.push(`<rect x="8" y="8" width="${W - 16}" height="${H - 16}" fill="none" stroke="#555" stroke-width="0.35" stroke-dasharray="3 1.5"/>`);
+  out.push('</svg>');
+  return out.join('\n');
+}
+
+/* ------------------------------ benchmark ------------------------------ */
+// Scripted gesture: zoom from fit to max zoom towards a point, pan around at
+// max zoom, zoom back out. Records rAF intervals in the current mode.
+function startBench(){
+  if (!segCount) return;
+  bench = { frame: 0, samples: [], mode, renderer: $('renderer').selectedOptions[0].text };
+  benchReport = 'running…';
+}
+function benchStep(){
+  const IN = 150, PAN = 150, OUT = 150, f = bench.frame;
+  let z, fx = 0.38, fy = 0.42;
+  if (f < IN) z = Math.exp(Math.log(maxZoom) * f / IN);
+  else if (f < IN + PAN){ z = maxZoom; const a = (f - IN) / PAN * 2 * Math.PI; fx += 0.04 * Math.sin(a); fy += 0.04 * (1 - Math.cos(a)); }
+  else if (f < IN + PAN + OUT) z = Math.exp(Math.log(maxZoom) * (1 - (f - IN - PAN) / OUT));
+  else { finishBench(); return; }
+  const b = baseSize(), w = b.w * z, h = b.h * z;
+  view.z = z; view.tx = w * (0.5 - fx); view.ty = h * (0.5 - fy);
+  apply();
+  bench.frame++;
+}
+function finishBench(){
+  const s = bench.samples.slice(1).sort((a, b) => a - b);
+  const avg = s.reduce((a, v) => a + v, 0) / s.length;
+  const pct = p => s[Math.min(s.length - 1, Math.floor(p * s.length))];
+  const slow = s.filter(v => v > 25).length;
+  const who = bench.mode === 'gl' ? bench.renderer : 'SVG';
+  benchReport = `${who}: avg ${avg.toFixed(1)} ms (${(1000 / avg).toFixed(0)} fps) · p95 ${pct(0.95).toFixed(1)} · worst ${s[s.length - 1].toFixed(1)} · ${slow}/${s.length} frames >25 ms`;
+  console.log('Bench', benchReport);
+  bench = null;
+  fit();
+}
+
+/* ------------------------------ frame loop ------------------------------ */
+let lastT = 0, lastStats = 0;
+function loop(t){
+  if (lastT){
+    const dt = t - lastT;
+    if (bench) bench.samples.push(dt);
+    else if (performance.now() - lastInput < 250){ interact.push(dt); if (interact.length > 90) interact.shift(); }
+  }
+  lastT = t;
+  if (bench) benchStep();
+  if (dirty && mode === 'gl' && gl){ const t0 = performance.now(); draw(); jsDrawMs = performance.now() - t0; }
+  dirty = false;
+  if (timerExt) pollQueries();
+  if (t - lastStats > 250){ lastStats = t; updateStats(); }
+  requestAnimationFrame(loop);
+}
+function updateStats(){
+  if (!segCount && !fileName){ $('stats').textContent = 'No scene loaded'; return; }
+  const iAvg = interact.length ? interact.reduce((a, v) => a + v, 0) / interact.length : 0;
+  const iMax = interact.length ? Math.max(...interact) : 0;
+  const lines = [
+    `file      ${fileName}`,
+    `page      ${vb.w.toFixed(1)} × ${vb.h.toFixed(1)} (viewBox units)`,
+    `elements  ${elemCount.toLocaleString()} stroked · ${styles.length} styles · ${runs.length} draw calls`,
+    `segments  ${segCount.toLocaleString()}`,
+    `flatten   ${tolWorld.toPrecision(2)} units · parse ${parseMs.toFixed(0)} ms`,
+    `mode      ${mode === 'gl' ? 'WebGL' : 'SVG (app\'s way)'} · zoom ${view.z.toFixed(2)}×`,
+    `interact  ${interact.length ? `${(1000 / iAvg).toFixed(0)} fps · avg ${iAvg.toFixed(1)} ms · worst ${iMax.toFixed(1)} ms` : '—'}`,
+  ];
+  if (mode === 'gl'){
+    const rv = $('renderer').value, mb = bytes => (bytes / 1048576).toFixed(1);
+    const rd = rv === 'v3' ? `v3 · GPU ${mb(ptCount * 8)} MB`
+      : rv === 'gcs' ? `G-Code Studio · GPU ${mb(gcsSegCount * 16)} MB`
+      : rv === 'fixn' ? `GCS + fix, neighbours · GPU ${mb(gcsSegCount * 32)} MB`
+      : `GCS + fix, union per pen · GPU ${mb(gcsSegCount * 16)} MB · ${gcsRuns.length} passes`;
+    lines.push(`renderer  ${rd}${$('skipDraw').checked ? ' · DRAW SKIPPED' : ''}`);
+    lines.push(`JS draw   ${jsDrawMs.toFixed(2)} ms`);
+    lines.push(`GPU draw  ${timerExt ? (gpuMs != null ? gpuMs.toFixed(2) + ' ms' : '…') : 'timer query unavailable'}`);
+  }
+  if (benchReport) lines.push(`bench     ${benchReport}`);
+  $('stats').textContent = lines.join('\n');
+}
+
+/* ------------------------------ input ------------------------------ */
+pane.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (bench) return;
+  lastInput = performance.now();
+  const b = baseSize(), r = pane.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const cx0 = pane.clientWidth / 2 + view.tx, cy0 = pane.clientHeight / 2 + view.ty;
+  const w0 = b.w * view.z, h0 = b.h * view.z;
+  const fx = (mx - (cx0 - w0 / 2)) / w0, fy = (my - (cy0 - h0 / 2)) / h0;
+  view.z = Math.min(maxZoom, Math.max(0.1, view.z * Math.exp(-e.deltaY * 0.0014)));
+  const w1 = b.w * view.z, h1 = b.h * view.z;
+  view.tx = mx - fx * w1 + w1 / 2 - pane.clientWidth / 2;
+  view.ty = my - fy * h1 + h1 / 2 - pane.clientHeight / 2;
+  apply();
+}, { passive: false });
+let drag = null;
+pane.addEventListener('pointerdown', e => {
+  if (bench || (e.button !== 0 && e.button !== 1)) return;
+  drag = { x: e.clientX, y: e.clientY }; pane.setPointerCapture(e.pointerId); pane.classList.add('dragging'); e.preventDefault();
+});
+pane.addEventListener('pointermove', e => {
+  if (!drag) return;
+  lastInput = performance.now();
+  view.tx += e.clientX - drag.x; view.ty += e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  apply();
+});
+const endDrag = () => { drag = null; pane.classList.remove('dragging'); };
+pane.addEventListener('pointerup', endDrag);
+pane.addEventListener('pointercancel', endDrag);
+pane.addEventListener('dblclick', fit);
+window.addEventListener('resize', apply);
+window.addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+  if (e.key === 'f') fit();
+  else if (e.key === 'm') setMode(mode === 'gl' ? 'svg' : 'gl');
+  else if (e.key === 'b') startBench();
+});
+const reload = () => { if (lastText) loadSvgText(lastText, lastName); else fit(); };
+$('file').addEventListener('change', e => { const f = e.target.files[0]; if (f) f.text().then(t => loadSvgText(t, f.name)); e.target.value = ''; });
+$('demoBtn').addEventListener('click', () => loadSvgText(demoSvg(), 'demo scene'));
+$('modeGl').addEventListener('click', () => setMode('gl'));
+$('modeSvg').addEventListener('click', () => setMode('svg'));
+$('fitBtn').addEventListener('click', fit);
+$('benchBtn').addEventListener('click', startBench);
+for (const id of ['hairline', 'renderer', 'skipDraw']) $(id).addEventListener('change', () => { dirty = true; gpuMs = null; interact.length = 0; });
+$('fadeGamma').addEventListener('input', e => { $('fadeGammaVal').textContent = (+e.target.value).toFixed(2); dirty = true; });
+$('maxZoom').addEventListener('change', e => {
+  maxZoom = +e.target.value;
+  if ($('curveTol').value === 'px') reload();   // that tolerance follows the maximum zoom
+  else fit();
+});
+$('curveTol').addEventListener('change', reload);
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('drop').style.display = 'block'; });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0){ dragDepth = 0; $('drop').style.display = 'none'; } });
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => {
+  e.preventDefault(); dragDepth = 0; $('drop').style.display = 'none';
+  const f = e.dataTransfer.files[0]; if (f) f.text().then(t => loadSvgText(t, f.name));
+});
+
+/* ------------------------------ boot ------------------------------ */
+if (gl){
+  try { initGl(); } catch (err){ $('msg').textContent = 'WebGL init failed: ' + err.message; console.error(err); }
+}
+setMode('gl');
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

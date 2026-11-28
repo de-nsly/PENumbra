@@ -447,8 +447,13 @@
           <input type="checkbox" id="invertShadows">
           Invert shadows</label>
       </div>
-      <label class="chk"><input type="checkbox" id="castShadows">
-        Cast shadows</label>
+      <div class="chkRow">
+        <label class="chk"><input type="checkbox" id="castShadows">
+          Cast shadows</label>
+        <label class="chk" id="horizonRow" title="With Ground shadow and Invert shadows on: the inverted ground fill stops at the horizon, like a ground plane, instead of filling the whole page. Perspective only — an orthographic view has no horizon.">
+          <input type="checkbox" id="horizon">
+          Horizon</label>
+      </div>
       <label class="chk"><input type="checkbox" id="groundShadow">
         Ground shadow</label>
       <div class="ctl ctlDisabled" id="shadowBudgetCtl">
@@ -458,7 +463,7 @@
       </div>
       <!-- Beside Shadow budg.: both are per-generate solve budgets. -->
       <div class="ctl">
-        <label for="hatchCap" title="Safety cap on total hatch segments per generate. Higher allows denser/more complex hatching before it gets cut off, at the cost of a slower solve.">Hatch cap</label>
+        <label for="hatchCap" title="Safety cap on the fill layers' output per generate. Higher allows denser/more complex fills before they get cut off, at the cost of a slower solve.">Fill cap</label>
         <input type="range" id="hatchCap" min="0" max="7" step="1" value="4">
         <span class="val" id="hatchCapVal">320k</span>
       </div>

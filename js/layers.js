@@ -13,7 +13,8 @@
    there is no display-only toggle.
 
    Instance shape: { id, type, on, pen, dash, texture, ...fill settings }
-     id       the persisted key: layer groups in a result (m.groups[id]),
+     id       the persisted key: a layer's output in a result (m.groups[id],
+              m.circlePatternSegs[id], m.fills[id]),
               Layout block layerPaths/layerVisible/overrideStyle, the row
               DOM (layerEls[id]), the SVG group g_<id>. Edge layers are
               singletons whose id is their type; the four original fill
@@ -27,10 +28,11 @@
               every layer. renderResult applies it to fill and edge
               layers alike.
      fill settings  every solve setting of a fill layer, one field per
-              entry in its type's `settings` schema: angleDeg (hatch),
-              minSpacing/maxSpacing (mm), threshold, and centerX/centerY
-              (circles, mm from the page centre). Nothing is shared
-              between instances.
+              entry in its type's `settings` schema: tone (every fill
+              type), minSpacing/maxSpacing (mm), threshold, angleDeg (most
+              types), centerX/centerY (Circles, Halftone: mm from the page
+              centre), and each type's own (axis, offset, field, gamma,
+              seed, …). Nothing is shared between instances.
 
    Names are derived, never stored: a fill layer is its type's name plus
    its number among the layers of that type (layerName) — "Hatch 1",
@@ -47,16 +49,38 @@
    (chain.js): 'silhouette' (silhouettePieces), 'contour' (contourPieces, by
    the worker's run identity), 'crease' (creasePieces).
    geometry — what a layer's pieces are, which decides which texture
-   filters apply: 'paths' (an edge layer's chained polylines, open or
-   closed), 'lines' (hatch strokes) or 'arcs' (circle pieces).
+   filters apply: 'paths' (polylines, open or closed: an edge layer's
+   chained segments, or the Isolines', Flow types' and Scribble's own),
+   'lines' (Hatch's strokes), 'arcs' (circle pieces: Circles, Halftone) or
+   'dots' (Stipple's marks, which no filter takes).
    host — the container in index.html the row is appended to; the edge
    layers are split across three so each group's solve settings can sit
    directly under the rows they affect.
-   settings — a fill type's own solve settings, in row order. Each is a
-   slider: {key, label, min, max, step, def, unit, decimals}. `paperHalf`
-   means the range is half the page in that axis instead of min/max (the
-   circles centre, an offset from the page centre). `soft` marks a setting
-   Soft shadows disables, dimmed in the row like the shadow controls.
+   settings — a fill type's own solve settings, in row order. By default a
+   setting is a slider: {key, label, min, max, step, def, unit, decimals}.
+   `paperHalf` means the range is half the page in that axis instead of
+   min/max (the circles centre, an offset from the page centre). `soft`
+   marks a setting Soft shadows disables, dimmed in the row like the shadow
+   controls. Two other kinds:
+     kind:'select'    {key, label, options:[{value, label}], def} — a
+                      segmented toggle for up to three options, a dropdown
+                      beyond that; the value is the option's string
+     kind:'checkbox'  {key, label, def} — a boolean
+   Any setting may carry showIf:{key, values}: shown in the row only while
+   the layer's `key` setting is one of `values` (settingShown) — or a list
+   of such conditions, all of which must hold.
+   rerollIf names a checkbox setting: while it is ticked, every generate
+   draws this slider a fresh value in its range (rerollSeeds) — a random
+   type's Seed and its "New seed each generate".
+   How a setting reaches the worker's pass descriptor (fillPasses in
+   panel-controls.js): under `pass` if given, else its own key; a
+   `paperHalf` centre becomes a worker-pixel position, any other `unit:'mm'`
+   value is converted to worker pixels, and a `soft` one is sent as 0 while
+   Soft shadows is off. Everything else goes as it is.
+   penWidth — the type's solve uses its pen's width (Halftone fills a dot
+   with rings one pen width apart): fillPasses adds it to the descriptor as
+   `penW`, in worker pixels, and a change of the layer's pen, or of that
+   pen's width in the library, re-solves instead of only restyling.
    thrFallback — only the loaders use it: the threshold an old scene's
    global slider stood for when it held no number.
    listName — the name in the Texture tab's layer list (layerListName),
@@ -80,6 +104,52 @@
      cr        the first Circles layer
      f1 f2 …   every fill layer added since (nextFillId; never reused
                within a session) */
+/* Every fill type's Tone (docs/shading-types-plan.md §3.3): `lighting`
+   shades by brightness and shadow as always; `uniform` fills the whole
+   visible model surface at Min spacing, ignoring lighting, cast shadow and
+   "Below" — so the settings only lighting reads are hidden while uniform
+   (LIT_ONLY). The ground shadow fill is unaffected either way. */
+const TONE_SETTING = { key:'tone', label:'Tone', kind:'select', def:'lighting',
+  options:[{ value:'lighting', label:'Lighting' }, { value:'uniform', label:'Uniform' }] };
+const LIT_ONLY = { key:'tone', values:['lighting'] };
+// Settings several fill types share, word for word. "Below": brightness
+// under it takes ink (zeroed while Soft shadows is off). Gamma: how spacing
+// (or a dot's size) follows brightness under it. Stop at creases: marks and
+// lines end at a hard edge (the Smoothing angle). Seed: the pattern a random
+// type draws, re-rolled each generate while its checkbox is ticked.
+const BELOW_SETTING = { key:'threshold', label:'Below', min:0.01, max:1, step:0.01, def:0.92, unit:'', decimals:2, soft:true, pass:'thr', showIf:LIT_ONLY };
+const GAMMA_SETTING = { key:'gamma', label:'Gamma', min:0.2, max:5, step:0.1, def:1, unit:'', decimals:1, showIf:LIT_ONLY };
+const CREASE_STOP_SETTING = { key:'creaseStop', label:'Stop at creases', kind:'checkbox', def:true };
+const SEED_SETTINGS = [
+  { key:'seed',       label:'Seed',        min:1,    max:9999, step:1,   def:1,    unit:'',   decimals:0, rerollIf:'seedRandom' },
+  { key:'seedRandom', label:'New seed each generate', kind:'checkbox', def:false },
+];
+// A page centre (Circles, Halftone): mm from the page's own centre, the
+// pair the centre gizmo drags (layerCentreKeys).
+const CENTRE_SETTINGS = [
+  { key:'centerX',    label:'Center X',    paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
+  { key:'centerY',    label:'Center Y',    paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
+];
+// The direction fields a stroke can follow (Flow, Stipple's strokes; the
+// Isolines' Direction) and the CAD axis letters (the Axis field).
+const FIELD_OPTIONS = [{ value:'light', label:'Light' }, { value:'camera', label:'Camera' }, { value:'axis', label:'Axis' }];
+const AXIS_OPTIONS = [{ value:'x', label:'X' }, { value:'y', label:'Y' }, { value:'z', label:'Z' }];
+const CIRCLE_MARK = { key:'shape', values:['circle'] }, STROKE_MARK = { key:'shape', values:['stroke'] };
+// The Flow types' shared settings (Flow, Curvature, Noise): where the lines
+// are traced, then everything after the field — its turn, spacing, tone,
+// line ends and seed.
+const TRACE_IN_SETTING = { key:'traceIn', label:'Trace in', kind:'select', def:'screen',
+  options:[{ value:'screen', label:'Screen' }, { value:'surface', label:'Surface' }] };
+const STREAMLINE_SETTINGS = [
+  { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:0,    unit:'°',  decimals:0 },
+  { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.8,  unit:'mm', decimals:1, pass:'minS' },
+  { key:'maxSpacing', label:'Max spacing', min:1,    max:20,  step:0.5,  def:5,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+  BELOW_SETTING,
+  GAMMA_SETTING,
+  { key:'minLength',  label:'Min length',  min:0,    max:20,  step:0.5,  def:2,    unit:'mm', decimals:1 },
+  CREASE_STOP_SETTING,
+  ...SEED_SETTINGS,
+];
 export const LAYER_TYPES = {
   so: { kind:'edge', name:'Silhouette',            chain:'silhouette', geometry:'paths', host:'edgeRowsSil' },
   iv: { kind:'edge', name:'Silhouette individual', chain:'silhouette', geometry:'paths', host:'edgeRowsSil', listName:'Silhouette ind.' },
@@ -93,6 +163,7 @@ export const LAYER_TYPES = {
   kv: { kind:'edge', name:'Curves',                chain:'crease',     geometry:'paths', host:'edgeRowsCurves' },
   kh: { kind:'edge', name:'· hidden',              chain:'crease',     geometry:'paths', host:'edgeRowsCurves', listName:'Curves hidden' },
   hatch: { kind:'fill', name:'Hatch', geometry:'lines', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
     // A full turn, not the half a line family repeats over: the carrier
     // lines of 217° and of 37° are the same direction but anchored from
     // opposite ends of the drawing, so they do not coincide. Scenes from
@@ -100,16 +171,145 @@ export const LAYER_TYPES = {
     // global angle plus a 90° offset), and keeping the range this wide is
     // what lets them migrate to exactly the lines they drew before.
     { key:'angleDeg',   label:'Angle',       min:0,   max:360, step:1,    def:45,   unit:'°',  decimals:0 },
-    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,   step:0.1,  def:1,    unit:'mm', decimals:1 },
-    { key:'maxSpacing', label:'Max spacing', min:1,   max:20,  step:0.5,  def:7,    unit:'mm', decimals:1 },
-    { key:'threshold',  label:'Below',       min:0.01, max:1,  step:0.01, def:0.92, unit:'',   decimals:2, soft:true },
+    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,   step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:1,   max:20,  step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    BELOW_SETTING,
   ]},
   circles: { kind:'fill', name:'Circles', geometry:'arcs', host:'fillRows', pen:'p5', thrFallback:0.92, settings:[
-    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1 },
-    { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:7,    unit:'mm', decimals:1 },
-    { key:'threshold',  label:'Below',       min:0.01, max:1, step:0.01, def:0.92, unit:'',   decimals:2, soft:true },
-    { key:'centerX',    label:'Center X',    paperHalf:'w', step:1, def:0, unit:'mm', decimals:1 },
-    { key:'centerY',    label:'Center Y',    paperHalf:'h', step:1, def:0, unit:'mm', decimals:1 },
+    TONE_SETTING,
+    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:7,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    BELOW_SETTING,
+    ...CENTRE_SETTINGS,
+  ]},
+  // Level lines on the surface — parallel slices, like height lines
+  // (docs/shading-types-plan.md §6; the worker's isolines.js), stacked along
+  // a Direction: the light (level 0 nearest it), the camera's view axis
+  // (planes of equal depth, level 0 nearest the camera — plan §12) or a
+  // world axis. The axis is a CAD letter, Z up, as the axis gizmo and the
+  // Rotate sliders present it — the worker turns it into its own Y-up frame
+  // (CAD_AXES in solver.js). Offset shifts every level by a fraction of Min
+  // spacing, which moves a level off a flat face lying exactly on it.
+  isolines: { kind:'fill', name:'Isolines', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    { key:'field',      label:'Direction', kind:'select', def:'axis', options:FIELD_OPTIONS },
+    { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS,
+      showIf:{ key:'field', values:['axis'] } },
+    { key:'offset',     label:'Offset',      min:0,   max:1,  step:0.01, def:0,    unit:'',   decimals:2 },
+    { key:'minSpacing', label:'Min spacing', min:0.1, max:5,  step:0.1,  def:1,    unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:1,   max:20, step:0.5,  def:4,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    BELOW_SETTING,
+  ]},
+  // Evenly spaced streamlines along a direction field on the surface
+  // (docs/shading-types-plan.md §7; the worker's streamlines.js). The field
+  // is the light (strokes along the lines of equal brightness, turned toward
+  // the light by Angle), the camera (strokes parallel to the outline, along
+  // the lines of equal facing) or an axis (rings around it), the axis a CAD
+  // letter like Isolines'. Gamma bends how spacing follows brightness; Stop at
+  // creases ends a line at a hard edge (the Smoothing angle). The seed picks
+  // the pattern; New seed each generate re-rolls it (rerollSeeds).
+  // Trace in: Screen spaces the lines evenly on paper; Surface traces them on
+  // the object, evenly spaced there, so they bunch up on paper where it turns
+  // away, and run on behind whatever hides them (docs/shading-types-plan.md
+  // §11). The ground shadow is a straight hatch in either mode.
+  flow: { kind:'fill', name:'Flow', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    TRACE_IN_SETTING,
+    { key:'field',      label:'Field', kind:'select', def:'light', options:FIELD_OPTIONS },
+    { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS,
+      showIf:{ key:'field', values:['axis'] } },
+    ...STREAMLINE_SETTINGS,
+  ]},
+  // Flow along the surface's own curvature (docs/shading-types-plan.md §12;
+  // the worker's curvature.js): Across runs the lines the way the surface
+  // bends most toward its outside — rings around a tube — and Along the
+  // other way, along the tube. Made for smooth models: where there is no
+  // clear direction (flat faces, sphere-like spots) the lines follow the
+  // light, as Flow's Light field does. Everything else is Flow's.
+  curvature: { kind:'fill', name:'Curvature', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    TRACE_IN_SETTING,
+    { key:'direction',  label:'Direction', kind:'select', def:'across',
+      options:[{ value:'across', label:'Across' }, { value:'along', label:'Along' }] },
+    ...STREAMLINE_SETTINGS,
+  ]},
+  // Flow along smooth random noise (docs/shading-types-plan.md §12; the
+  // worker's valueNoise3 in random.js): organic swirls that ignore the
+  // model's form, fixed to the object so they turn with it. Scale is the
+  // size of the noise's features on paper; the Seed picks the pattern (and
+  // New seed each generate re-rolls it). Everything else is Flow's.
+  noise: { kind:'fill', name:'Noise', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    TRACE_IN_SETTING,
+    { key:'scale',      label:'Scale',       min:5,    max:100, step:1,    def:30,   unit:'mm', decimals:0 },
+    ...STREAMLINE_SETTINGS,
+  ]},
+  // Dots whose spacing follows tone (docs/shading-types-plan.md §8; the
+  // worker's poisson.js). A mark is a small circle or a short stroke, never a
+  // zero-length subpath — and the pen's own width adds to it on paper. A
+  // stroke's direction is Fixed (Angle on the page, as Hatch's), Random, or
+  // along a Field, the same Light / Camera / Axis field Flow follows, so
+  // strokes line up with a Flow layer set the same way. A mark is clipped at
+  // the outline, and with Stop at creases at a hard crease, as Flow's lines
+  // end there.
+  stipple: { kind:'fill', name:'Stipple', geometry:'dots', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.6,  unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:0.5,  max:10,  step:0.1,  def:3,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    BELOW_SETTING,
+    GAMMA_SETTING,
+    { key:'shape',      label:'Mark', kind:'select', def:'circle',
+      options:[{ value:'circle', label:'Circle' }, { value:'stroke', label:'Stroke' }] },
+    { key:'radius',     label:'Radius',      min:0.05, max:2,   step:0.05, def:0.15, unit:'mm', decimals:2, showIf:CIRCLE_MARK },
+    { key:'length',     label:'Length',      min:0.05, max:5,   step:0.05, def:1,    unit:'mm', decimals:2, showIf:STROKE_MARK },
+    { key:'strokeDir',  label:'Direction', kind:'select', def:'fixed',
+      options:[{ value:'fixed', label:'Fixed' }, { value:'random', label:'Random' }, { value:'field', label:'Field' }],
+      showIf:STROKE_MARK },
+    { key:'field',      label:'Field', kind:'select', def:'light', options:FIELD_OPTIONS,
+      showIf:[STROKE_MARK, { key:'strokeDir', values:['field'] }] },
+    { key:'axis',       label:'Axis', kind:'select', def:'z', options:AXIS_OPTIONS,
+      showIf:[STROKE_MARK, { key:'strokeDir', values:['field'] }, { key:'field', values:['axis'] }] },
+    { key:'angleDeg',   label:'Angle',       min:0,    max:180, step:1,    def:45,   unit:'°',  decimals:0,
+      showIf:[STROKE_MARK, { key:'strokeDir', values:['fixed', 'field'] }] },
+    CREASE_STOP_SETTING,
+    ...SEED_SETTINGS,
+  ]},
+  // A rotated grid of dots whose size follows tone (docs/shading-types-plan.md
+  // §9; the worker's halftone.js). A dot's area is its share of the largest
+  // one, Max dot × Grid spacing in radius: 1 − (brightness / Below)^Gamma.
+  // The pen fills it with concentric rings one pen width apart, so the solve
+  // reads the pen's width (penWidth): a pen change re-solves, while a Layout
+  // block keeps the rings it was drawn with. The grid is anchored at the
+  // centre (the gizmo, like Circles') and turned by Angle; a dot is clipped
+  // at the outline, and with Stop at creases at a hard crease.
+  halftone: { kind:'fill', name:'Halftone', geometry:'arcs', host:'fillRows', pen:'p5', penWidth:true, settings:[
+    TONE_SETTING,
+    { key:'pitch',      label:'Grid spacing', min:0.5,  max:10,  step:0.1,  def:2,    unit:'mm', decimals:1 },
+    { key:'angleDeg',   label:'Angle',        min:0,    max:90,  step:1,    def:45,   unit:'°',  decimals:0 },
+    { key:'maxDot',     label:'Max dot',      min:0.3,  max:0.75, step:0.01, def:0.5, unit:'',   decimals:2 },
+    BELOW_SETTING,
+    GAMMA_SETTING,
+    CREASE_STOP_SETTING,
+    ...CENTRE_SETTINGS,
+  ]},
+  // Strokes that wander through Stipple's points (docs/shading-types-plan.md
+  // §10; the worker's scribble.js): the points follow tone exactly as a
+  // Stipple layer's, and each stroke runs on to the next point within Max
+  // jump × the local spacing, weighing distance against how sharply it would
+  // turn (Turn: 0 zig-zags, higher gives smoother loops). Smooth draws a
+  // spline through the points. A stroke ends at the outline, and with Stop
+  // at creases at a hard crease; a point nothing can join is dropped.
+  scribble: { kind:'fill', name:'Scribble', geometry:'paths', host:'fillRows', pen:'p5', settings:[
+    TONE_SETTING,
+    { key:'minSpacing', label:'Min spacing', min:0.2,  max:5,   step:0.1,  def:0.6,  unit:'mm', decimals:1, pass:'minS' },
+    { key:'maxSpacing', label:'Max spacing', min:0.5,  max:10,  step:0.1,  def:3,    unit:'mm', decimals:1, pass:'maxS', showIf:LIT_ONLY },
+    BELOW_SETTING,
+    GAMMA_SETTING,
+    { key:'maxJump',    label:'Max jump',    min:1,    max:10,  step:0.1,  def:2.5,  unit:'×',  decimals:1 },
+    { key:'turn',       label:'Turn',        min:0,    max:4,   step:0.1,  def:1,    unit:'',   decimals:1 },
+    { key:'smooth',     label:'Smooth', kind:'checkbox', def:true },
+    CREASE_STOP_SETTING,
+    ...SEED_SETTINGS,
   ]},
 };
 export const FILL_TYPES = Object.keys(LAYER_TYPES).filter(t => LAYER_TYPES[t].kind === 'fill');
@@ -143,9 +343,43 @@ export function newFillLayer(type, id, over){
   for (const s of T.settings) L[s.key] = s.def;
   return Object.assign(L, over);
 }
+// The layer's page-centre settings — its paperHalf 'w' and 'h' pair, which
+// the centre gizmo drags and a paper change rescales — as { x, y } keys,
+// or null for a type without one.
+export function layerCentreKeys(L){
+  const s = layerType(L).settings || [];
+  const x = s.find(p => p.paperHalf === 'w'), y = s.find(p => p.paperHalf === 'h');
+  return x && y ? { x: x.key, y: y.key } : null;
+}
+// A select or checkbox setting — a value that is not a number.
+function isChoiceSetting(spec){ return spec.kind === 'select' || spec.kind === 'checkbox'; }
+// Whether a setting's row is shown for this layer: every showIf condition
+// (one, or a list) met, or no showIf at all.
+export function settingShown(L, spec){
+  return !spec.showIf || [].concat(spec.showIf).every(c => c.values.includes(L[c.key]));
+}
+// "New seed each generate": every enabled fill layer's rerollIf slider whose
+// checkbox is ticked gets a fresh whole value in its range from rand(), a
+// [0, 1) generator. Written into the layer itself, so its slider shows the
+// seed that drew the plot and a save keeps it. Returns the ids it changed.
+export function rerollSeeds(rand){
+  const ids = [];
+  for (const L of layers){
+    if (!L.on || layerType(L).kind !== 'fill') continue;
+    for (const spec of layerType(L).settings){
+      if (!spec.rerollIf || !L[spec.rerollIf]) continue;
+      L[spec.key] = spec.min + Math.floor(rand() * (spec.max - spec.min + 1));
+      if (!ids.includes(L.id)) ids.push(L.id);
+    }
+  }
+  return ids;
+}
 // Keeps a fill setting inside its slider's range (paperHalf sliders are
-// bounded by the page, so only their type is checked here).
+// bounded by the page, so only their type is checked here); a select value
+// must be one of its options and a checkbox a boolean, else the default.
 function clampSetting(spec, v){
+  if (spec.kind === 'select') return spec.options.some(o => o.value === v) ? v : spec.def;
+  if (spec.kind === 'checkbox') return typeof v === 'boolean' ? v : spec.def;
   const n = +v;
   if (!Number.isFinite(n)) return spec.def;
   if (spec.paperHalf) return n;
@@ -384,6 +618,9 @@ function fillSettingsFor(rec, T, settings, id){
   const out = {};
   for (const spec of T.settings){
     const own = rec[spec.key];
+    // No scene before a select/checkbox setting existed held one globally:
+    // a record without it takes the default.
+    if (isChoiceSetting(spec)){ out[spec.key] = own === undefined ? spec.def : clampSetting(spec, own); continue; }
     out[spec.key] = (own !== undefined && Number.isFinite(+own))
       ? clampSetting(spec, +own)
       : clampSetting(spec, globalFillSetting(spec, settings, legacy, T));

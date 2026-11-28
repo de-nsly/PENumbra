@@ -56,8 +56,9 @@ import { syncPenPathsExportUI, syncSplitDashChoiceFromDom } from './pen-library.
    number, unlike literal Infinity, which JSON.stringify turns into `null`),
    while being far larger than any real scene could ever exhaust. */
 export const SHADOW_BUDGET_PRESETS = [250000, 500000, 1000000, 2000000, 4000000, 8000000, 16000000, Number.MAX_SAFE_INTEGER];
-// same idea for the hatch segment safety cap — default (index 2 → 80k)
-// matches the value this app always used before it became adjustable.
+// same idea for the fill layers' safety cap (the "Fill cap" slider, id
+// hatchCap) — default index 4 → 320k, the worker's own HATCH_CAP_DEFAULT
+// for a settings blob that arrives without it.
 export const HATCH_CAP_PRESETS = [20000, 40000, 80000, 160000, 320000, 640000, 1280000, Number.MAX_SAFE_INTEGER];
 function fmtBigCount(n){
   if (n >= Number.MAX_SAFE_INTEGER) return 'unl.';
@@ -98,8 +99,11 @@ export const SETTINGS = [
   range('curveSurfTol', { unit:'', decimals:4 }),
   /* ---- shadows ---- */
   chk('softShadows',   { onRestore: [syncShadowUI, syncSoftShadowsUI] }),
-  chk('invertShadows'),
+  chk('invertShadows', { onRestore: syncShadowUI }),
   chk('castShadows',   { onRestore: [syncShadowUI, syncShadowCasting] }),
+  // The inverted ground fill stops at the horizon (on) or fills the page
+  // (off, and for a scene saved before it existed).
+  chk('horizon'),
   chk('groundShadow',  { onRestore: [syncShadowUI, syncShadowCasting, syncGroundCatcher] }),
   range('shadowBudget', { presets: SHADOW_BUDGET_PRESETS }),
   range('groundOff', { unit:'%', onRestore: syncGroundCatcher }),

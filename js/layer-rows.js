@@ -12,8 +12,8 @@
    Fill rows add the per-layer settings panel, duplicate/delete and
    drag-reorder; the Texture tab's stack editor is texture-stack.js.
    ================================================================ */
-import { $, DASH_KEYS, DASH_RATIOS, MAX_DASH_SLOTS, PEN_LIBRARY, dashPattern, penById, scaledDash } from './main.js';
-import { FILL_TYPES, LAYER_TYPES, copyLayer, layerById, layerName, layerType, layers, newFillLayer, nextFillId, replaceLayers } from './layers.js';
+import { $, DASH_KEYS, DASH_RATIOS, MAX_DASH_SLOTS, PEN_LIBRARY, dashPattern, penById, positionSegPill, scaledDash } from './main.js';
+import { FILL_TYPES, LAYER_TYPES, copyLayer, layerById, layerName, layerType, layers, newFillLayer, nextFillId, replaceLayers, settingShown } from './layers.js';
 import { computePaperLayout, pxPerMm } from './paper-layout.js';
 import { refreshStatusR } from './render-result.js';
 import { formatValue } from './settings.js';
@@ -205,12 +205,13 @@ export function applyLayerStyle(id){
    below the whole list, and the selected layer's is the one shown — so
    the settings always appear in the same place, whichever block was
    clicked. Clicking the selected row again deselects it and the panel
-   goes away. The circles centre gizmo follows the selected layer, and so
-   does the Texture tab's layer picker (one way — see selectFill).
+   goes away. The centre gizmo (for a type with a page centre — Circles,
+   Halftone) follows the selected layer, and so does the Texture tab's
+   layer picker (one way — see selectFill).
    Fill rows can be dragged to reorder among themselves; edge rows keep
    the fixed hierarchy above them. Order is drawing priority and, for the
-   hatch passes, the order the shared segment cap runs out in, so a
-   reorder re-solves. */
+   Hatch passes, the order the shared Fill cap runs out in, so a reorder
+   re-solves. */
 let selectedFillId = null;
 export function selectedFillLayerId(){ return selectedFillId; }
 /* The one place the selection is written — a click, an add, a duplicate or
@@ -234,13 +235,14 @@ function setSelectedFill(id){
     row.classList.toggle('rowSelected', row.dataset.layer === id);
   for (const panel of $('fillSettings').children)
     panel.hidden = panel.dataset.layer !== id;
-  updateTextureGizmo();   // the gizmo follows whichever circles layer is selected
+  updateTextureGizmo();   // the centre gizmo follows the selected layer
 }
-// Every fill row's settings sliders, by layer id then setting key, so the
-// gizmo / a paper change / the Soft shadows toggle can refresh them
-// without rebuilding the rows.
+// Every fill row's settings controls, by layer id then setting key
+// (buildFillSetting's records, plus the showIf wrapper), so the gizmo / a
+// paper change / the Soft shadows toggle can refresh them without
+// rebuilding the rows.
 const fillRowEls = {};
-// Half the page in each axis — the range of a circles centre slider.
+// Half the page in each axis — the range of a page-centre (paperHalf) slider.
 function paperHalf(axis){
   const layout = computePaperLayout();
   if (!layout) return 150;
@@ -249,14 +251,21 @@ function paperHalf(axis){
 function settingRange(spec){
   return spec.paperHalf ? { min: -paperHalf(spec.paperHalf), max: paperHalf(spec.paperHalf) } : { min: spec.min, max: spec.max };
 }
-// Pushes a layer's stored values back into its own sliders (after a gizmo
+// Pushes a layer's stored values back into its own controls (after a gizmo
 // drag, or a paper change that rescaled a centre).
 export function syncFillRowValues(id){
   const els = fillRowEls[id], L = layerById(id);
   if (!els || !L) return;
-  for (const key in els){ els[key].input.value = L[key]; els[key].refresh(); }
+  for (const key in els) els[key].sync();
+  syncFillRowShown(id);
 }
-// Re-applies every circles centre slider's range after a paper change.
+// Shows only the settings whose showIf the layer's current values meet.
+function syncFillRowShown(id){
+  const els = fillRowEls[id], L = layerById(id);
+  if (!els || !L) return;
+  for (const key in els) els[key].wrap.hidden = !settingShown(L, els[key].spec);
+}
+// Re-applies every page-centre (paperHalf) slider's range after a paper change.
 export function syncFillRowRanges(){
   for (const L of layers){
     const els = fillRowEls[L.id];
@@ -267,8 +276,7 @@ export function syncFillRowRanges(){
       const r = settingRange(spec);
       el.input.min = r.min; el.input.max = r.max;
       L[spec.key] = Math.min(r.max, Math.max(r.min, L[spec.key]));
-      el.input.value = L[spec.key];
-      el.refresh();
+      el.sync();
     }
   }
 }
@@ -283,11 +291,106 @@ export function syncFillRowSoftState(){
       if (el.spec.soft) el.ctl.classList.toggle('ctlDisabled', !on);
     }
 }
-// One fill layer's settings panel: a .ctl slider per entry in the type's
-// schema, each writing its own field on the instance. Every layer gets one,
-// all of them in the shared #fillSettings host below the list — only the
-// selected layer's is unhidden. The name header is what says which block's
-// settings these are, now that the panel can sit well below the row.
+// One control of a fill layer's settings panel, by the setting's kind
+// (layers.js): a .ctl slider, a segmented toggle (.projRow, up to three
+// options) or dropdown, or a .chk checkbox — each writing its own field on
+// the instance. Returns { ctl, input, spec, sync }: `ctl` is what the Soft
+// shadows state dims, `input` the slider (syncFillRowRanges reaches for it)
+// and sync() pushes the instance's value back into the control. `changed`
+// runs after every edit.
+function buildFillSetting(L, spec, changed){
+  const id = 'ls_' + L.id + '_' + spec.key;
+  if (spec.kind === 'checkbox'){
+    const ctl = document.createElement('label');
+    ctl.className = 'chk';
+    const input = document.createElement('input');
+    input.type = 'checkbox'; input.id = id;
+    input.addEventListener('change', () => { L[spec.key] = input.checked; changed(); });
+    ctl.append(input, document.createTextNode(' ' + spec.label));
+    const sync = () => { input.checked = !!L[spec.key]; };
+    sync();
+    return { ctl, input, spec, sync };
+  }
+  const ctl = document.createElement('div');
+  ctl.className = 'ctl';
+  const label = document.createElement('label');
+  label.textContent = spec.label;
+  const val = document.createElement('span');
+  val.className = 'val';
+  if (spec.kind === 'select' && spec.options.length <= 3){
+    // The Perspective / Orthographic toggle's look: the option names are the
+    // buttons, one sliding accent pill behind the active one (positionSegPill).
+    // The ResizeObserver places the pill once the panel is first shown — it
+    // is built hidden, with nothing to measure.
+    const row = document.createElement('div');
+    row.className = 'projRow';
+    row.setAttribute('role', 'radiogroup');
+    row.setAttribute('aria-label', spec.label);
+    const opts = spec.options.map(o => {
+      const opt = document.createElement('span');
+      opt.className = 'projLbl';
+      opt.textContent = o.label;
+      opt.setAttribute('role', 'radio');
+      opt.addEventListener('click', () => {
+        if (L[spec.key] === o.value) return;
+        L[spec.key] = o.value;
+        sync();
+        changed();
+      });
+      row.appendChild(opt);
+      return opt;
+    });
+    const sync = () => {
+      spec.options.forEach((o, i) => {
+        opts[i].classList.toggle('active', L[spec.key] === o.value);
+        opts[i].setAttribute('aria-checked', String(L[spec.key] === o.value));
+      });
+      positionSegPill(row);
+    };
+    sync();
+    new ResizeObserver(() => positionSegPill(row)).observe(row);
+    ctl.append(label, row, val);
+    return { ctl, input: null, spec, sync };
+  }
+  if (spec.kind === 'select'){
+    const input = document.createElement('select');
+    input.id = id; label.htmlFor = id;
+    for (const o of spec.options){
+      const opt = document.createElement('option');
+      opt.value = o.value; opt.textContent = o.label;
+      input.appendChild(opt);
+    }
+    input.addEventListener('change', () => { L[spec.key] = input.value; changed(); });
+    const sync = () => { input.value = L[spec.key]; };
+    sync();
+    ctl.append(label, input, val);
+    return { ctl, input, spec, sync };
+  }
+  label.htmlFor = id;
+  const input = document.createElement('input');
+  input.type = 'range'; input.id = id; input.step = spec.step;
+  const r = settingRange(spec);
+  input.min = r.min; input.max = r.max;
+  input.value = L[spec.key];
+  const refresh = () => { val.textContent = formatValue(spec, input.value); };
+  refresh();
+  input.addEventListener('input', () => {
+    L[spec.key] = +input.value;
+    refresh();
+    changed();
+    if (spec.paperHalf) updateTextureGizmo();   // the centre moved
+  });
+  makeSliderValueEditable(input, val, spec, refresh);
+  ctl.append(label, input, val);
+  return { ctl, input, spec, sync: () => { input.value = L[spec.key]; refresh(); } };
+}
+// One fill layer's settings panel: a control per entry in the type's schema
+// (buildFillSetting). Every layer gets one, all of them in the shared
+// #fillSettings host below the list — only the selected layer's is unhidden.
+// The name header is what says which block's settings these are, now that
+// the panel can sit well below the row. Each control sits in a plain
+// wrapper that showIf hides: a .ctl is display:grid, which a `hidden`
+// attribute on the .ctl itself would not override.
 function buildFillSettings(L){
   const wrap = document.createElement('div');
   wrap.className = 'layerSettings';
@@ -298,34 +401,16 @@ function buildFillSettings(L){
   head.textContent = layerName(L);
   wrap.appendChild(head);
   const els = {};
+  const changed = () => { markStale(); syncFillRowShown(L.id); };
   for (const spec of layerType(L).settings){
-    const id = 'ls_' + L.id + '_' + spec.key;
-    const ctl = document.createElement('div');
-    ctl.className = 'ctl';
-    const label = document.createElement('label');
-    label.htmlFor = id;
-    label.textContent = spec.label;
-    const input = document.createElement('input');
-    input.type = 'range'; input.id = id; input.step = spec.step;
-    const r = settingRange(spec);
-    input.min = r.min; input.max = r.max;
-    input.value = L[spec.key];
-    const val = document.createElement('span');
-    val.className = 'val';
-    const refresh = () => { val.textContent = formatValue(spec, input.value); };
-    refresh();
-    input.addEventListener('input', () => {
-      L[spec.key] = +input.value;
-      refresh();
-      markStale();
-      if (spec.paperHalf) updateTextureGizmo();   // the centre moved
-    });
-    makeSliderValueEditable(input, val, spec, refresh);
-    ctl.append(label, input, val);
-    wrap.appendChild(ctl);
-    els[spec.key] = { input, val, ctl, spec, refresh };
+    const el = buildFillSetting(L, spec, changed);
+    el.wrap = document.createElement('div');
+    el.wrap.appendChild(el.ctl);
+    wrap.appendChild(el.wrap);
+    els[spec.key] = el;
   }
   fillRowEls[L.id] = els;
+  syncFillRowShown(L.id);
   return wrap;
 }
 // Everything that has to happen when the LIST changes (add, duplicate,
@@ -462,7 +547,11 @@ export function buildLayerRows(){
     row.querySelector('.nm').textContent = name;
     fillPenSelect(pen, L.pen);
     layerEls[L.id] = { chk, pen, dash, sw };
-    pen.addEventListener('change', () => { L.pen = pen.value; applyLayerStyle(L.id); });
+    pen.addEventListener('change', () => {
+      L.pen = pen.value;
+      applyLayerStyle(L.id);
+      if (L.on && T.penWidth) markStale();   // its solve reads the pen's width (Halftone)
+    });
     dash.addEventListener('change', () => { L.dash = dash.value; applyLayerStyle(L.id); refreshStatusR(); });
     chk.addEventListener('change', () => {
       L.on = chk.checked;
@@ -470,7 +559,10 @@ export function buildLayerRows(){
       // Fades the Lines-section sliders that belong to a layer group once that
       // group draws nothing (panel-controls.js).
       syncLineLayerUI();
-      updateTextureGizmo();   // the Circles centre gizmo follows its layer's checkbox
+      // Redraws the preview overlay: the debug path-endpoint markers skip
+      // layers that are off (the centre gizmo itself ignores the checkbox —
+      // a centre is worth placing before switching its layer on).
+      updateTextureGizmo();
       renderTextureStack();   // the Texture tab lists only enabled layers
     });
     if (isFill){

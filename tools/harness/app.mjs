@@ -41,6 +41,21 @@ import { gatherSettings, buildCamMessage, setLastResult } from '../../js/panel-c
    harness was verified against; override with --vp WxH. */
 export const DEFAULT_VIEWPORT = { w: 798, h: 947 };
 
+/* The built-in demo scene's camera and settings — what loadScene('demo')
+   solves with, and the base the committed fixtures (fixture-defs.mjs)
+   start from. */
+export const DEMO_CAMERA = { theta: 0.7, phi: 1.12, radius: 5, exactPole: 0, target: [0,0,0], ortho: false };
+export const DEMO_SETTINGS = {
+  fovDeg: '40', camShiftX: '0', camShiftY: '0', rotX: '0', rotY: '0', rotZ: '0',
+  lightAz: '35', lightEl: '42', hatchAng: '45', hatchMin: '1', hatchMax: '7', hatchCap: '4',
+  hatchThr: '0.92', crossThr: '0.45', deepThr: '0.18', texCirclesThr: '0.92',
+  texGroundPatternCenterX: '0', texGroundPatternCenterY: '0',
+  watertight: true, dedupOffMult: '1', dedupGapMult: '1',
+  contourCleanup: '0.025', contourMaxHops: '3', creaseDeg: '1',
+  softShadows: false, invertShadows: false, castShadows: true, groundShadow: false,
+  shadowBudget: '1', groundOff: '0', smoothShading: false, smoothAngleDeg: '30',
+  paperSize: 'A3', orient: 'portrait', marginMm: '5', marginIndependent: false };
+
 /* Shared-worker bookkeeping — see boot() below. One entry per worker
    directory: the real js/worker by default, or a patched copy passed as
    openScene(pen, { workerDir }) to prototype a worker change without editing
@@ -209,16 +224,8 @@ export class HarnessApp {
     // ids read as empty, which is what a fresh page does before any input).
     const data = penPath === 'demo'
       ? { penumbraScene: 1, model: { demo: true },
-          camera: { theta: 0.7, phi: 1.12, radius: 5, exactPole: 0, target: [0,0,0], ortho: false },
-          settings: { fovDeg: '40', camShiftX: '0', camShiftY: '0', rotX: '0', rotY: '0', rotZ: '0',
-            lightAz: '35', lightEl: '42', hatchAng: '45', hatchMin: '1', hatchMax: '7', hatchCap: '4',
-            hatchThr: '0.92', crossThr: '0.45', deepThr: '0.18', texCirclesThr: '0.92',
-            texGroundPatternCenterX: '0', texGroundPatternCenterY: '0',
-            watertight: true, dedupOffMult: '1', dedupGapMult: '1',
-            contourCleanup: '0.025', contourMaxHops: '3', creaseDeg: '1',
-            softShadows: false, invertShadows: false, castShadows: true, groundShadow: false,
-            shadowBudget: '1', groundOff: '0', smoothShading: false, smoothAngleDeg: '30',
-            paperSize: 'A3', orient: 'portrait', marginMm: '5', marginIndependent: false },
+          camera: { ...DEMO_CAMERA, target: DEMO_CAMERA.target.slice() },
+          settings: { ...DEMO_SETTINGS },
           layers: {} }
       : JSON.parse(readFileSync(penPath, 'utf8'));
     if (!data || !(data.penumbraScene >= 1 && data.penumbraScene <= 2) || !data.model)

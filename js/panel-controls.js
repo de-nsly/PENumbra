@@ -1,19 +1,19 @@
 /* ================================================================
    panel-controls.js — control panel wiring
-   Preset-slider helpers (shadow budget / hatch cap ladders),
+   Preset-slider helpers (shadow budget / Fill cap ladders),
    staleness tracking (markStale/scheduleAuto/clearStale),
    gatherSettings() (reads every control into a plain settings
    object for the worker), the Generate/Auto-generate buttons, and
    the shadow/soft-shadow UI sync helpers.
    ================================================================ */
-import { $, APP_VERSION, isFormControlTarget, positionSegPill, worker } from './main.js';
+import { $, APP_VERSION, isFormControlTarget, penById, positionSegPill, worker } from './main.js';
 import { HATCH_CAP_PRESETS, SETTINGS, SHADOW_BUDGET_PRESETS, formatValue, settingById } from './settings.js';
 import { camera, lightVec, modelMesh, modelPivot, syncGroundCatcher, syncShadowCasting, updateLight, updateLightGizmo, updateModelRotation, vp } from './viewport/viewport3d.js';
 import { clearActiveView } from './viewport/saved-views.js';
 import { captureShadingBuffer } from './viewport/shading-capture.js';
-import { isLayerOn, layerType, layers } from './layers.js';
+import { isLayerOn, layerCentreKeys, layerType, layers, rerollSeeds } from './layers.js';
 import { computePaperLayout } from './paper-layout.js';
-import { syncFillRowRanges, syncFillRowSoftState } from './layer-rows.js';
+import { syncFillRowRanges, syncFillRowSoftState, syncFillRowValues } from './layer-rows.js';
 import { updateTextureGizmo } from './paper-preview.js';
 import { pendingSoIvExport } from './scene-io.js';
 
@@ -40,7 +40,7 @@ export function refreshValLabel(el){
    dispatched, so every existing side effect (regenerate, live 3D update,
    scene dirtying, etc) fires exactly as if the slider itself had been
    dragged — nothing about that pipeline needed to change.
-   Deliberately excluded: Hatch cap and Shadow budget. Their slider value
+   Deliberately excluded: Fill cap and Shadow budget. Their slider value
    is an INDEX into an 8-entry preset list, not a continuous number, and an
    8-position ladder doesn't really have the "hard to land on an exact
    value" problem this feature exists to solve.
@@ -166,32 +166,43 @@ function clearStale(){
 }
 
 /* The worker's fill passes: one descriptor per enabled fill layer, in layer
-   order (the hatch cap is shared across hatch passes, so order matters).
-     hatch   { id, type, angleDeg, thr }
-     circles { id, type, thr, centerX, centerY }   (centre in worker px)
-   Every value is the layer's own (layers.js); nothing is shared between
-   passes except the segment cap. Spacing is authored in mm and converted
-   here, as is the circles centre, which the user sets as an offset from
-   the page centre and the solver wants in its own pixel space.
-   thr is the layer's "below" threshold. Soft shadows off → 0 for every
-   pass (unreachable since brightness is always >=0), disabling the ambient
-   brightness-based bands while leaving Cast/Ground shadow fills (which
-   don't go through this threshold) untouched; the layers' own values are
-   left alone so re-enabling Soft shadows restores exactly what the user
-   had. */
+   order (the Fill cap's Hatch count is shared across Hatch passes, so order
+   matters), e.g.
+     hatch   { id, type, tone, angleDeg, minS, maxS, thr }
+     circles { id, type, tone, minS, maxS, thr, centerX, centerY }   (centre in worker px)
+   — every type's is listed at the top of generate() (js/worker/solver.js).
+   Built from the type's settings schema (layers.js), one field per setting,
+   in schema order: its `pass` name or its own key — plus penW, the layer's
+   pen width in worker px, for a type marked penWidth. Every value is the
+   layer's own; nothing is shared between passes except the Fill cap.
+   - Lengths are authored in mm (`unit:'mm'`) and converted here.
+   - A `paperHalf` centre is set as an offset from the page centre and the
+     solver wants it in its own pixel space.
+   - thr, a `soft` setting (the layer's "below" threshold): Soft shadows off
+     → 0 for every pass (unreachable since brightness is always >=0),
+     disabling the ambient brightness-based bands while leaving Cast/Ground
+     shadow fills (which don't go through this threshold) untouched; the
+     layers' own values are left alone so re-enabling Soft shadows restores
+     exactly what the user had. */
+function passValue(spec, v, soft, layout, mmToPx){
+  if (spec.paperHalf){
+    if (!layout) return v;
+    return spec.paperHalf === 'w' ? mmToPx(layout.paperW/2 + v - layout.offX)
+                                  : mmToPx(layout.paperH/2 + v - layout.offY);
+  }
+  if (spec.unit === 'mm') return mmToPx(v);
+  if (spec.soft) return soft ? v : 0;
+  return v;
+}
 function fillPasses(layout, mmToPx){
   const soft = $('softShadows').checked;
   const out = [];
   for (const L of layers){
     const T = layerType(L);
     if (T.kind !== 'fill' || !L.on) continue;
-    const pass = { id: L.id, type: L.type, thr: soft ? L.threshold : 0,
-      minS: mmToPx(L.minSpacing), maxS: mmToPx(L.maxSpacing) };
-    if (L.type === 'hatch') pass.angleDeg = L.angleDeg;
-    else {
-      pass.centerX = layout ? mmToPx(layout.paperW/2 + L.centerX - layout.offX) : L.centerX;
-      pass.centerY = layout ? mmToPx(layout.paperH/2 + L.centerY - layout.offY) : L.centerY;
-    }
+    const pass = { id: L.id, type: L.type };
+    for (const spec of T.settings) pass[spec.pass || spec.key] = passValue(spec, L[spec.key], soft, layout, mmToPx);
+    if (T.penWidth) pass.penW = mmToPx(penById(L.pen).width);
     out.push(pass);
   }
   return out;
@@ -256,6 +267,11 @@ export function gatherSettings(){
     // shadow's own hatch/circles (off-mesh, on the paper) don't read this —
     // see the worker's ground-shadow code paths.
     invertShadows: $('invertShadows').checked,
+    // With Invert shadows and Ground shadow: the inverted ground fill stops
+    // at the horizon (true) or fills the page above it too (false) — every
+    // fill type's ground fill (all of them; the Isolines and Flow draw it as
+    // a straight hatch).
+    horizon: $('horizon').checked,
     // The worker-px rectangle whose image, under computePaperLayout's own
     // contain-fit transform (page_mm = offX + px*scale), lands exactly on
     // the full margin-inset printable page — i.e. the inverse of that
@@ -331,6 +347,11 @@ export function syncShadowUI(){
   const anyShadow = $('softShadows').checked || $('castShadows').checked || $('groundShadow').checked;
   $('invertShadowsRow').classList.toggle('ctlDisabled', !anyShadow);
   $('invertShadows').disabled = !anyShadow;
+  // Horizon only shapes the inverted ground fill — inert unless both Invert
+  // shadows and Ground shadow are on. Left checked or not, like Invert.
+  const horizonLive = anyShadow && $('invertShadows').checked && $('groundShadow').checked;
+  $('horizonRow').classList.toggle('ctlDisabled', !horizonLive);
+  $('horizon').disabled = !horizonLive;
 }
 // The Lines-section sliders that belong to one layer group each, faded
 // out while that group draws nothing at all — the same treatment (and the same
@@ -356,27 +377,30 @@ export function syncLineLayerUI(){
   $('creaseDegCtl').classList.toggle('ctlDisabled', !creaseOn);
   $('curveSurfTolCtl').classList.toggle('ctlDisabled', !(isLayerOn('kv') || isLayerOn('kh')));
 }
-// A circles layer's Center X/Y are offsets from the page's own center, so
-// the natural range is exactly half the page in each direction: reaching a
-// slider's max/min lands exactly on the page edge, never beyond it. When the
-// page size or orientation actually changes, each centre is reapplied as a
-// fraction of the page's half-width/half-height (tracked via the last-seen
-// paperW/paperH below), so a point 30% of the way to the edge stays 30% of
-// the way to the edge on the new page — rescaling both up and down, not just
-// clamping. 0,0 is the page centre by definition, so there is nothing to
-// default away from. Called from renderPaper; the row sliders' own ranges
-// are refreshed by syncFillRowRanges (layer-rows.js).
+// A fill layer's page centre (its paperHalf settings — Circles' and
+// Halftone's Center X/Y) is an offset from the page's own center, so the
+// natural range is exactly half the page in each direction: reaching a
+// slider's max/min lands exactly on the page edge, never beyond it. When
+// the page size or orientation
+// actually changes, each centre is reapplied as a fraction of the page's
+// half-width/half-height (tracked via the last-seen paperW/paperH below), so
+// a point 30% of the way to the edge stays 30% of the way to the edge on the
+// new page — rescaling both up and down, not just clamping. 0,0 is the page
+// centre by definition, so there is nothing to default away from. Called
+// from renderPaper; the row sliders' own ranges are refreshed by
+// syncFillRowRanges (layer-rows.js).
 let lastPaperW = null, lastPaperH = null;
-export function rescaleCirclesCentres(){
+export function rescaleFillCentres(){
   const layout = computePaperLayout();
   if (!layout) return;
   if (lastPaperW !== null && (lastPaperW !== layout.paperW || lastPaperH !== layout.paperH)){
     const kx = lastPaperW > 0 ? layout.paperW/lastPaperW : 1;
     const ky = lastPaperH > 0 ? layout.paperH/lastPaperH : 1;
     for (const L of layers){
-      if (L.type !== 'circles') continue;
-      L.centerX *= kx;
-      L.centerY *= ky;
+      const keys = layerCentreKeys(L);
+      if (!keys) continue;
+      L[keys.x] *= kx;
+      L[keys.y] *= ky;
     }
   }
   lastPaperW = layout.paperW; lastPaperH = layout.paperH;
@@ -421,6 +445,10 @@ export function doGenerate(){
     const cap = captureShadingBuffer();
     if (cap){ shadingBuffer = cap; transfer.push(cap.pixels.buffer); }
   }
+  // "New seed each generate" draws here, not in gatherSettings — which the
+  // SVG export also calls, for the settings it records, and must not change
+  // the seed the plot was drawn with.
+  for (const id of rerollSeeds(Math.random)) syncFillRowValues(id);
   const settings = gatherSettings();
   // The "Silhouette vs Individual (pre-dedup)" debug export (scene-io.js)
   // needs the worker's raw so/iv geometry too; everything else skips the
@@ -535,6 +563,7 @@ export function initPanelControls(){
   $('softShadows').addEventListener('change', syncShadowUI);
   $('castShadows').addEventListener('change', syncShadowUI);
   $('groundShadow').addEventListener('change', syncShadowUI);
+  $('invertShadows').addEventListener('change', syncShadowUI);
   syncShadowUI();   // sets the initial disabled state at load
   syncLineLayerUI();
   updateTextureGizmo();

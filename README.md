@@ -35,6 +35,7 @@ browser.
 - [Limitations & tips](#limitations--tips)
 - [Tech & architecture](#tech--architecture)
 - [Contributing](#contributing)
+- [References & acknowledgements](#references--acknowledgements)
 - [License](#license)
 
 ---
@@ -127,7 +128,7 @@ Five tabs, switched with the icon toggle at the top:
 
 | Tab | Contents |
 |---|---|
-| **Lines** | The layer list (on/off, pen and dash per layer), Contour cleanup, crease angle, and all the shadow controls — including the light direction and the hatch cap |
+| **Lines** | The layer list (on/off, pen and dash per layer), Contour cleanup, crease angle, and all the shadow controls — including the light direction and the fill cap |
 | **Pen library** | The pens (name, colour, width), the export mode, and the dash-pattern editor |
 | **Texture** | Each fill layer's texture stack: the line-texture effects (trim, overshoot, jitter, wobble, gaps) |
 | **Page** | Paper size, orientation, page colour, margins, guide grid |
@@ -232,7 +233,7 @@ tab, Shadows section) or by dragging the light gizmo in the 3D viewport.
 | **Circles below** | threshold for the concentric-circle fill |
 
 Other hatching controls: **Hatch angle**, **min / max spacing** (spacing scales with darkness between
-these), and **Hatch cap** (a safety limit on total hatch segments per generate).
+these), and **Fill cap** (a safety limit on the fill layers' output per generate).
 
 **Shadow options** (Lines tab):
 
@@ -462,6 +463,30 @@ node tools/harness/verify-golden.mjs
 ```
 
 See `tools/harness/README.md` for the per-view sweep, contour audit and double-ink tools.
+
+---
+
+## References & acknowledgements
+
+**Used by the app**
+
+| | licence |
+|---|---|
+| [three.js](https://threejs.org/) r128 — the 3D viewport | MIT |
+| [Space Grotesk](https://fonts.google.com/specimen/Space+Grotesk) and [IBM Plex Mono](https://fonts.google.com/specimen/IBM+Plex+Mono), via Google Fonts | SIL Open Font License 1.1 |
+
+**Design references for the shading types in development** (see `docs/shading-types-plan.md`). These
+informed the design; no code from them is included in PENumbra.
+
+| | licence |
+|---|---|
+| [evenlyspacedstreamlines](https://github.com/jacquemv/evenlyspacedstreamlines) — evenly spaced streamlines on triangulated surfaces | MIT, © 2023 Vincent Jacquemet |
+| [Krbn](https://github.com/vpalos/Krbn) — curvature-following hatching for pencil-style SVG rendering | MIT, © 2026 Krbn contributors |
+| [blender-screen-space-hatch-lines](https://github.com/a-johanson/blender-screen-space-hatch-lines) — screen-space hatch lines, stippling and scribbles | MIT, © 2025 Ane Johanson |
+| B. Jobard, W. Lefer, *Creating Evenly-Spaced Streamlines of Arbitrary Density*, Visualization in Scientific Computing, 1997 | paper |
+| R. Bridson, *Fast Poisson Disk Sampling in Arbitrary Dimensions*, SIGGRAPH sketches, 2007 | paper |
+| S. Rusinkiewicz, *Estimating Curvatures and Their Derivatives on Triangle Meshes*, 3DPVT, 2004 | paper |
+| A. Hertzmann, D. Zorin, *Illustrating Smooth Surfaces*, SIGGRAPH, 2000 | paper |
 
 ---
 

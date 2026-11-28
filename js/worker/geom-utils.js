@@ -4,8 +4,9 @@
    pipeline: segment intersection/spatial indexing, the light-space
    shadow map, screen->world face recovery, circle/ring pattern
    walking, and shading-buffer sampling. makeLightBasis is internal to
-   buildShadowMap and not used anywhere else; walkCircleSplit is internal
-   to buildPatternSegsFromTest, which shares makeRingPiece with
+   buildShadowMap and not used anywhere else; walkCircleSplit walks a ring
+   for buildPatternSegsFromTest (and clips Stipple's and Halftone's rings),
+   which shares makeRingPiece with
    mergeRingPieces (the pass that rejoins one ring's arcs after the
    ground and model-surface walks each reported their own half).
    ================================================================ */
@@ -258,7 +259,7 @@ export function worldOnFace(f, px, py, tri, pos, sxA, syA, izA, ortho){
 // [0,1) around the loop); the wrap-around seam (u=1 meeting u=0) is
 // explicitly merged back together when both sides agree, so a run
 // spanning it doesn't get reported as two separate pieces.
-function walkCircleSplit(cx, cy, radius, testFn, seedPx, cutPx){
+export function walkCircleSplit(cx, cy, radius, testFn, seedPx, cutPx){
   const pxPerU = 2*Math.PI*radius;
   const Px = u => cx + radius*Math.cos(u*2*Math.PI);
   const Py = u => cy + radius*Math.sin(u*2*Math.PI);
@@ -312,7 +313,7 @@ function walkCircleSplit(cx, cy, radius, testFn, seedPx, cutPx){
 // render-result.js emit true Beziers, plus the sampled `poly` the wobble path
 // falls back to. Shared by the walk below and by mergeRingPieces, so a
 // merged arc is built exactly like a walked one.
-function makeRingPiece(cx, cy, radius, ringIdx, u0, u1, closed){
+export function makeRingPiece(cx, cy, radius, ringIdx, u0, u1, closed){
   const nSub = Math.max(2, Math.ceil((u1-u0)*2*Math.PI*radius / 2));
   const poly = [];
   for (let k=0; k<=nSub; k++){
@@ -404,6 +405,23 @@ export function mergeRingPieces(pieces, tolPx){
     }
   }
   return out;
+}
+
+// Polylines ({ pts: [[x, y], …], closed }) → the result's `paths` payload
+// (docs/shading-types-plan.md §5.4): x,y pairs, each path's first point
+// index, one closed flag each. Shared by every fill type that posts paths
+// (the Isolines, the Flow types, Scribble).
+export function packPaths(polys){
+  let n = 0;
+  for (const p of polys) n += p.pts.length;
+  const pts = new Float32Array(n * 2), starts = new Int32Array(polys.length), closed = new Uint8Array(polys.length);
+  let o = 0;
+  polys.forEach((p, i) => {
+    starts[i] = o;
+    closed[i] = p.closed ? 1 : 0;
+    for (const [x, y] of p.pts){ pts[o*2] = x; pts[o*2+1] = y; o++; }
+  });
+  return { pts, starts, closed };
 }
 
 /* ================= Shading-buffer sampling =================

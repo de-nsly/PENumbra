@@ -11,9 +11,9 @@
    buildPenPathsExport in export.js).
    ================================================================ */
 import { $, PEN_LIBRARY, defaultPens, penById } from './main.js';
-import { layerById, layers } from './layers.js';
+import { layerById, layerType, layers } from './layers.js';
 import { applyLayerStyle, fillPenSelect, fmtWidth, layerEls } from './layer-rows.js';
-import { makeNameEditable } from './panel-controls.js';
+import { makeNameEditable, markStale } from './panel-controls.js';
 import { blocks } from './layout/layout-model.js';
 import { rebaseLayoutHistory } from './layout/layout-history.js';
 
@@ -32,6 +32,12 @@ const clampPenWidth = v => Math.min(6, Math.max(0.1, v || 0.1));
 // layer is restyled — the same full sweep a dash-field edit already does.
 function restyleAllLayers(){
   for (const L of layers) applyLayerStyle(L.id);
+}
+// A width change re-solves when an enabled layer's solve reads its pen's
+// width (a penWidth type, LAYER_TYPES — Halftone); every other layer only
+// restyles. A Layout block never re-solves: it keeps what it was drawn with.
+function markStaleIfSolvedWith(penId){
+  if (layers.some(L => L.on && layerType(L).penWidth && L.pen === penId)) markStale();
 }
 // Refills every pen dropdown after the library's list itself changed (add,
 // rename, delete, import). References are always reassigned BEFORE this runs,
@@ -84,6 +90,7 @@ function renderPenLibrary(){
       pen.width = clampPenWidth(+wid.value);
       paintPenSwatch(sw, pen);
       restyleAllLayers();
+      markStaleIfSolvedWith(pen.id);
     });
     // 'change', not 'input' — same reasoning as every other width field:
     // reformatting mid-typing would fight the user for the field.
@@ -139,6 +146,7 @@ function deletePen(pen){
   if (usedOverrides.length) rebaseLayoutHistory();
   syncPenLibraryUI();
   restyleAllLayers();
+  if (usedLayers.some(L => L.on && layerType(L).penWidth)) markStale();   // moved to a pen of another width
 }
 
 /* ================= pen data from outside the library =================

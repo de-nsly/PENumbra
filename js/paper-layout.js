@@ -14,7 +14,7 @@
 import { $, svgEl } from './main.js';
 import { layers } from './layers.js';
 import { refreshStatusR } from './render-result.js';
-import { lastResult, markStale, rescaleCirclesCentres } from './panel-controls.js';
+import { lastResult, markStale, rescaleFillCentres } from './panel-controls.js';
 import { gridGuidePositions, renderPreviewLayoutOverlay, syncLayoutPaperFrame, syncLayoutTrimMask } from './layout/layout-model.js';
 import { applyPaperView, resetPaperView } from './paper-preview.js';
 import { applyLayerStyle } from './layer-rows.js';
@@ -85,7 +85,7 @@ export function baseSheetSize(layout){
 export function renderPaper(){
   const layout = computePaperLayout();
   if (!layout) return;
-  rescaleCirclesCentres();
+  rescaleFillCentres();
   // viewBox is always the FULL page — zoom never crops it, it resizes the whole sheet instead
   $('plot').setAttribute('viewBox', '0 0 ' + layout.paperW.toFixed(3) + ' ' + layout.paperH.toFixed(3));
   const content = $('paperContent');

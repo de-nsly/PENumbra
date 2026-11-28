@@ -26,6 +26,26 @@ did. Two things were deliberately NOT done and should not be re-proposed without
 worker's `generate()` was left whole, and three of Phase 7's five items were measured and declined —
 §6 has the numbers and the benches to re-run.
 
+**New fill types (branch `new-shading-types`):** Isolines (planned as "Contours"), Flow, Stipple,
+Halftone and Scribble are planned in `docs/shading-types-plan.md` — read it before touching fill
+layers, and start with its **§0 (status and handoff)**. Done: §4 (golden coverage for every layer:
+Curves, Circles, a shading matrix), Phase 0 (§5: schema-built settings and pass descriptors, the
+`fills` result slot, the worker's surface probe, Tone on every fill layer) and Phase 1 (§6: the
+Isolines type, `js/worker/isolines.js`, with CAD-letter axes and Invert shadows) and Phase 2 (§7:
+the Flow type, `js/worker/streamlines.js`, seeded by `js/worker/random.js`, with Light, Camera and
+Axis fields) and Phase 3 (§8: the Stipple type, `js/worker/poisson.js`, geometry `dots`, marks
+clipped at the outline). Also global since then: the **Horizon** toggle (under Invert shadows) — the
+inverted ground fill of every fill type stops at the horizon instead of filling the page (`skyFill`
+in `generate()`; the Isolines and Flow fill the ground with a straight hatch, `groundHatch`). And Phase 4 (§9: the Halftone type, `js/worker/halftone.js`,
+geometry `arcs`, dots filled with rings one pen width apart, so its solve reads the pen's width —
+`penWidth` on the type), and Phase 5 (§10: the Scribble type, `js/worker/scribble.js`, a
+turn-aware tour through Stipple's points, geometry `paths`). All five planned types are done,
+and so is Phase 6 (§11: Flow's Trace in: Surface, `traceIn`, and Flow's ground as a straight hatch
+in both modes). Of Phase 7 (§12, more fields), the Isolines' Direction (Light / Camera / Axis) and
+their ground hatch, and the **Curvature** (`js/worker/curvature.js`) and **Noise** (`valueNoise3`,
+`random.js`) fill types are done — nothing planned is open; the plan's §0 says what was skipped.
+Curvature and Noise are Flow with their own field: Flow's code traces them.
+
 **One word per concept, since Phase 6:** a Layout snapshot is a **block**, in the code and in the UI.
 A **layer** is a draw layer (Silhouette, Contour, Crease, Hatch, Circles) — including *inside* a block,
 which holds one path per draw layer (`layerPaths`, `layerVisible`, `overrideStyle`).
@@ -39,9 +59,13 @@ There is no lint or build step. Two checks:
    ```
    node tools/harness/verify-golden.mjs
    ```
-   must end with `RESULT: all golden outputs identical`. It covers the built-in demo mesh and
-   `pen_files/arches.pen` (a local file, not in the repo; the run skips it when absent). Any refactor
-   that is meant to be output-neutral must pass this. `tools/harness/README.md` documents the other
+   must end with `RESULT: all golden outputs identical`. It covers every layer the app draws (edges,
+   Curves, Hatch, Circles, Isolines, Flow, Curvature, Noise, Stipple, Halftone, Scribble — the fill
+   layers under seven shadow configurations,
+   Horizon included) on the built-in demo
+   mesh, the committed fixtures in `tools/harness/fixtures/`, and `pen_files/arches.pen` (a local
+   file, not in the repo; the run skips it when absent). Any refactor that is meant to be
+   output-neutral must pass this. `tools/harness/README.md` documents the other
    tools (per-view sweeps, contour audit, double-ink search) and how to re-capture goldens after an
    intended output change.
 2. **Browser**: open `index.html` served over HTTP and exercise the UI (load a model via drag-drop or the
@@ -62,12 +86,13 @@ js/main.js           - $, svgEl/SVG_NS, downloadFile, focus guards, PEN_LIBRARY/
 js/settings.js       - SETTINGS registry: one entry per control (regen flag, label unit/decimals/presets, scene persistence, onRestore hook)
 js/layers.js         - layer instances (layers, LAYER_TYPES), TEXTURE_FILTERS schema, .pen v1/v2 layer loading (pure data, no DOM)
 js/texture-stack.js  - the Texture tab's per-layer stack editor
-js/paper-preview.js  - pan/zoom for the on-screen paper pane, rulers, circles-centre gizmo
+js/paper-preview.js  - pan/zoom for the on-screen paper pane, rulers, the fill-layer centre gizmo
 js/layer-rows.js     - the Lines tab's layer rows + fill settings panels, the dash editor, layerStyle/applyLayerStyle
 js/paper-layout.js   - PAPERS/getMargins/computePaperLayout/pxPerMm, renderPaper(), trim mask, page + guide colours
 js/chain.js          - chaining and merge passes: worker segments -> polylines (pure geometry, imports nothing)
 js/hatch-texture.js  - the texture filter implementations behind TEXTURE_FILTERS, and applyTextureStack
 js/render-result.js  - renderResult(): the worker's result becomes the on-screen SVG; refreshStatusR() stats readout
+js/fill-emit.js      - a fill layer's pieces -> texture stack -> path data (pure; shared by renderResult and tools/harness)
 js/path-model.js     - d-string <-> typed segments, dash splitting, the margin trim, computeDStats (curve-preserving)
 js/export.js         - exportSvg(): the Export button, both modes (clone of the screen, or one path per pen)
 js/panel-controls.js - control panel wiring, gatherSettings(), generate/staleness/auto-generate state
@@ -116,17 +141,36 @@ you're editing first.
      shading-buffer sampling.
    - `dedup.js` — collinear-overlap cleanup (`dedupCollinear`), higher-layer coverage subtraction
      (`subtractCovered`), and crease-junction arm pairing (`pairJunctionArms`).
+   - `isolines.js` — the Isolines fill type's geometry: each level's crossings of the surface, chained
+     exactly through the mesh (`M.faceNbr`), and the assembly of kept stretches into polylines.
+   - `streamlines.js` — the Flow fill type's tracers: evenly spaced streamlines (Jobard–Lefer) in
+     screen space, driven by a probe and a joins callback `generate()` builds (§7.6), and on the
+     mesh for Trace in: Surface (`traceSurfaceStreamlines`). Flow's ground is a straight hatch.
+   - `curvature.js` — the Curvature fill type's field: principal curvature directions per face
+     corner (never across a hard edge), smoothed to follow the majority; traced by Flow's code.
+   - `poisson.js` — the Stipple fill type's sampler: variable-radius Poisson disk sampling (Bridson),
+     driven by the probe `generate()` builds (`samplerFor`, §7.55, shared with Flow).
+   - `halftone.js` — the Halftone fill type's grid of dots and the rings that fill each one
+     (`dotRings`), driven by the same probe in its coverage mode; clipping stays in `generate()` §7.8.
+   - `scribble.js` — the Scribble fill type's tour through Stipple's points (`scribbleTour`) and its
+     Catmull-Rom spline (`strokePolyline`); the surface tests arrive as callbacks (`generate()` §7.9).
+   - `random.js` — `seededRandom`, the seeded PRNG every random fill type draws from (one per layer),
+     `seedGrid`, the shuffled jittered seed grid drawn from it, and `valueNoise3`, the Noise fill
+     type's seeded 3D noise.
+   - `geom-utils.js` also holds `packPaths`, the `paths` payload every polyline fill type posts.
    - `solver.js` — `generate()`/`generateRawEdges()` (the actual HLR solve) and the `self.onmessage`
-     dispatcher; composes the four modules above.
+     dispatcher; composes the modules above.
 
 **Worker message protocol** (dispatched in `scene-io.js`'s `worker.onmessage`, handled in the worker's own
-`self.onmessage`): `load`/`demo` (parse STL/OBJ, build mesh, reply `loaded`) -> `generate` (run the HLR
+`self.onmessage`): `load`/`demo` (parse STL/OBJ, build mesh at the Smoothing angle the message
+carries — `postModel` in `scene-io.js` — reply `loaded`) -> `generate` (run the HLR
 solve, reply `result`) -> `recomputeSmoothAngle`, `debugRawEdges`, `testShadingSample` for narrower
 recompute/debug paths. The worker keeps mesh state in a module-level `M`, rebuilt only on `load`/`demo`.
 The `generate` settings (`gatherSettings`, `panel-controls.js`) carry the edge layers as `layerOn` and the
 fill layers as `passes`, one descriptor per enabled fill layer in layer order (`fillPasses`), each with
-that layer's own angle/spacing/threshold/centre; the result's `groups`, `hatchCarrier` and
-`circlePatternSegs` are keyed by layer id.
+that layer's own angle/spacing/threshold/centre, built from its type's settings schema; the result's
+`groups`, `hatchCarrier` and `circlePatternSegs` are keyed by layer id, and so is `fills`, where every
+fill type after Hatch and Circles posts its output (`renderResult` dispatches on the type's `geometry`).
 
 **HLR pipeline** (inside the worker, see `generate()`): build mesh + adjacency -> compute a shadow map for
 soft-shadow sampling -> per-face/per-edge visibility via ray occlusion (`occlude`, `buildShadowMap`) ->
@@ -151,13 +195,15 @@ silhouette family), `cv`/`ch` crease, `kv`/`kh` curves (an OBJ file's `l` polyli
 Hatch/Crosshatch/Deep shadow), `cr` the first circles layer; layers the user adds get `f1`, `f2`, …
 (`nextFillId`, never reused in a session). Edge layers are fixed singletons; fill layers can be added,
 duplicated, deleted and reordered among themselves, any number of each type. Every fill setting is the
-layer's own — `angleDeg` (hatch), `minSpacing`/`maxSpacing` in mm, `threshold`, and `centerX`/`centerY` for
-circles — declared by its type's `settings` schema, which also drives the row's sliders. Names are derived
+layer's own — `tone` (lighting / uniform), `angleDeg` (hatch), `minSpacing`/`maxSpacing` in mm,
+`threshold`, and `centerX`/`centerY` for circles — declared by its type's `settings` schema (sliders,
+selects, checkboxes, `showIf`), which also drives the row's controls and the worker pass descriptor
+(`fillPasses`). Names are derived
 from the type plus the layer's number among its type (`layerName`), never stored. The instance is the
 state; the Lines-tab rows (`layerEls`, `layer-rows.js`) are a view of it. `texture` is an ordered stack of
 filter entries typed by `TEXTURE_FILTERS`; an empty stack is no texture. Every layer applies its own —
-a type's `geometry` (`paths` for edge layers, `lines` hatch, `arcs` circles) decides which filters it
-can hold; edge layers are chained into `{pts, closed}` pieces first (`silhouettePieces`/`contourPieces`/
+a type's `geometry` (`paths` for edge layers, Isolines, Flow, Curvature, Noise and Scribble, `lines` hatch, `arcs` Circles and
+Halftone, `dots` Stipple, which takes none) decides which filters it can hold; edge layers are chained into `{pts, closed}` pieces first (`silhouettePieces`/`contourPieces`/
 `creasePieces`, `chain.js`), see `docs/refactor-plan.md` §10. Order is the drawing-priority hierarchy:
 higher entries win ink-avoidance against lower ones, and the array is walked in reverse when painting so
 the highest-priority layer ends up on top. Toggling any single layer can change what survives in every

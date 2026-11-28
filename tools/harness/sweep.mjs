@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /* ================================================================
    tools/harness/sweep.mjs — golden-output regression sweep
-   Solves one scene from many camera angles with every line layer on,
+   Solves one scene from many camera angles with every line layer on
+   (the seven mesh-edge layers, plus Curves when the model has curves),
    and writes a fingerprint of the RESULT (per view, per layer: the
    emitted path data's hash, its segment count, and its total drawn
    length in solver px). Capture one before a change and one after,
@@ -35,7 +36,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { openScene, DEFAULT_VIEWPORT } from './app.mjs';
-import { layerPathD, pathDToSegs } from './svg.mjs';
+import { coverageCells, layerPathD, pathDLength, pathDToSegs } from './svg.mjs';
 
 const argv = process.argv.slice(2);
 const diffAt = argv.indexOf('--diff');
@@ -143,54 +144,16 @@ for (const th of [17, 63, 128, 214, 305])
   for (const ph of [38, 72, 115])
     views.push({ name: 'gen' + th + '_' + ph, theta: th*D, phi: ph*D, pole: 0, ortho: th < 200 });
 
-const LAYERS = ['so','iv','ih','sv','sh','cv','ch'];
 const app = await openScene(pen, { viewport: vp });
+// The Curves layers join when the model has curves (the curves.pen fixture);
+// for any other model they would only record empty paths.
+const LAYERS = ['so','iv','ih','sv','sh','cv','ch', ...(app.loaded.stats.curveSegs ? ['kv','kh'] : [])];
 app.setLayers(Object.fromEntries(LAYERS.map(k => [k, true])));
 views.unshift({ name: 'scene', theta: app.orbit.theta, phi: app.orbit.phi,
                 pole: app.orbit.exactPole, ortho: app.scene.camera.ortho });
 
-/* Union of ink: cluster every segment onto an infinite line (direction mod π
-   + perpendicular offset), then merge overlapping intervals along each line
-   and total what's left. The offset tolerance has to match the scale at
-   which two strokes count as "the same line on the page" — deliberately the
-   same order as the solver's own dedup tolerance, since that is the claim a
-   duplicate-removal fix is making when it deletes one of them. */
-/* Coverage as a set of marked cells on a fixed grid, NOT as clustered
-   collinear intervals. Clustering was tried first and is actively misleading
-   here: deciding which strokes lie on "the same line" is a greedy,
-   seed-order-dependent judgment, and the strokes under test are 0.02-0.3px
-   apart — precisely the regime where that judgment flips between two runs
-   and reports ink as lost that is plainly still on the page. A grid has no
-   such decision in it. Cells are 0.5px, comfortably above the separations
-   that count as duplicate ink and below MIN_SEG, so two strokes a hair apart
-   mark the same cells and removing one changes nothing. */
-const COV_CELL = 0.5;
-const coverageCells = (segs) => {
-  const cells = new Set();
-  for (let i = 0; i < segs.length; i += 4){
-    const x0 = segs[i], y0 = segs[i+1], x1 = segs[i+2], y1 = segs[i+3];
-    const len = Math.hypot(x1-x0, y1-y0);
-    const steps = Math.max(1, Math.ceil(len / (COV_CELL/2)));
-    for (let s = 0; s <= steps; s++){
-      const t = s/steps;
-      const cx = Math.round((x0 + (x1-x0)*t) / COV_CELL);
-      const cy = Math.round((y0 + (y1-y0)*t) / COV_CELL);
-      cells.add(cx + ',' + cy);         // string key so neighbours can be probed by name
-    }
-  }
-  return cells;
-};
-const lenOf = (d) => {
-  const t = d.trim().split(/[\s,]+/);
-  let len = 0, c = null, s = null;
-  for (let i = 0; i < t.length;){
-    if (t[i] === 'M'){ c = [+t[i+1], +t[i+2]]; s = c; i += 3; }
-    else if (t[i] === 'L'){ const p = [+t[i+1], +t[i+2]]; len += Math.hypot(p[0]-c[0], p[1]-c[1]); c = p; i += 3; }
-    else if (t[i] === 'Z' || t[i] === 'z'){ len += Math.hypot(s[0]-c[0], s[1]-c[1]); c = s; i += 1; }
-    else i += 1;
-  }
-  return len;
-};
+// Coverage (a 0.5px cell grid) and drawn length are shared with
+// fill-matrix.mjs — see coverageCells / pathDLength in svg.mjs.
 const allInk = (m) => {
   const mmToPx = 1/app.computePaperLayout({ w: m.w, h: m.h }).scale;
   const everything = [], perLayer = {};
@@ -234,8 +197,8 @@ if (compareMode){
       if (near) shift++; else gap++;
     }
     let gained = 0; for (const c of cb) if (!ca.has(c)) gained++;
-    const la = LAYERS.reduce((t,k) => t + lenOf(A.perLayer[k].d), 0);
-    const lb = LAYERS.reduce((t,k) => t + lenOf(B.perLayer[k].d), 0);
+    const la = LAYERS.reduce((t,k) => t + pathDLength(A.perLayer[k].d), 0);
+    const lb = LAYERS.reduce((t,k) => t + pathDLength(B.perLayer[k].d), 0);
     totalLen += la; totalLen2 += lb;
     if (gap) anyLoss = true;
     console.log(v.name.padEnd(18) + String(ca.size).padStart(8) + String(gap).padStart(7) +
@@ -261,7 +224,7 @@ for (const v of views){
   const rec = {};
   for (const k of LAYERS)
     rec[k] = { hash: createHash('sha1').update(perLayer[k].d).digest('hex').slice(0, 12),
-               segs: perLayer[k].workerSegs, len: +lenOf(perLayer[k].d).toFixed(4),
+               segs: perLayer[k].workerSegs, len: +pathDLength(perLayer[k].d).toFixed(4),
                cov: coverageCells(perLayer[k].segs).size };
   /* The invariant that actually matters: the union of ink across EVERY layer.
      A per-layer coverage drop is not by itself a regression — the cross-layer

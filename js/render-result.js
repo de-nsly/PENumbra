@@ -3,11 +3,13 @@
    renderResult() is what the app does with a finished solve: it rebuilds
    #plot from scratch, one <g id="g_<layerId>"> per layer in REVERSE
    layer order (so the highest-priority layer paints last, on top),
-   each holding one <path>. Which builder turns a layer's flat segments
-   into that path is its type's `chain` (LAYER_TYPES in layers.js):
-   contour, silhouette and crease are chained into pieces by chain.js; a
-   fill layer's are the worker's own. Either way they then go through the
-   layer's texture stack (hatch-texture.js). Paper transform,
+   each holding one <path>. Which builder turns a layer's worker output
+   into that path is its type's `geometry` (LAYER_TYPES in layers.js), and
+   for an edge layer its `chain`: contour, silhouette and crease are chained
+   into pieces by chain.js; a fill layer's are the worker's own (Hatch's
+   segments, Circles' arcs, the other fill types' m.fills payload). Either way
+   they then go through the layer's texture stack (hatch-texture.js,
+   fill-emit.js). Paper transform,
    pen styling and the pan/zoom fit are then re-applied by renderPaper()
    and applyLayerStyle().
    refreshStatusR() is the bottom-right stats readout for whichever tab
@@ -17,7 +19,8 @@
 import { $, dashOnFraction, svgEl } from './main.js';
 import { layerById, layerType, layers } from './layers.js';
 import { appendPolylineD, contourPieces, creasePieces, silhouettePieces } from './chain.js';
-import { appendTexturedPolylinesD, applyTextureStack, arcToBezierSegments, hatchFamilyAngleDeg } from './hatch-texture.js';
+import { appendTexturedPolylinesD, applyTextureStack, hatchFamilyAngleDeg } from './hatch-texture.js';
+import { appendArcLayerD, appendDotsD, pathsFromPayload } from './fill-emit.js';
 import { activeTab, generateFinished } from './panel-controls.js';
 import { computeLayoutStats } from './layout/layout-model.js';
 import { resetPaperViewFit } from './paper-preview.js';
@@ -87,40 +90,22 @@ export function renderResult(m){
   const rawLenByLayer = {};
   // Paint order is the REVERSE of the hierarchy in layers: the highest-
   // priority layer (Silhouette, first) must end up LAST in the SVG so it
-  // paints on top, and the lowest (Circles, last) paints first/underneath
-  // everything else.
+  // paints on top, and the lowest (the last fill layer) paints first,
+  // underneath everything else.
+  // Which branch builds a layer is its type's geometry (LAYER_TYPES in
+  // layers.js): arcs, paths (an edge layer's chained segments, or a fill
+  // layer's `fills` payload), dots (Stipple's `fills` payload) or lines
+  // (Hatch).
   for (const L of layers.slice().reverse()){
     const lenBefore = pathStats.lenPx;
     const T = layerType(L);
-    if (L.type === 'circles'){
-      const pieces = m.circlePatternSegs && m.circlePatternSegs[L.id];
+    // A fill type after Hatch and Circles posts its output in m.fills.
+    const fillOut = T.kind === 'fill' && m.fills ? m.fills[L.id] : null;
+    if (T.geometry === 'arcs'){
+      const pieces = (m.circlePatternSegs && m.circlePatternSegs[L.id]) || (fillOut && fillOut.pieces);
       if (!L.on || !pieces || !pieces.length) continue;
-      const tex = applyTextureStack({ rep: 'arcs', pieces }, L.texture,
-        { geometry: T.geometry, mmToPx: pxPerMm() });
       const d = [];
-      if (tex.rep === 'polylines'){
-        // Wobbled: no longer circles — emitted as dense polylines.
-        appendTexturedPolylinesD(d, tex.polylines, pathStats);
-      } else {
-        // Every piece is still a genuine circular arc all the way through,
-        // so it can be emitted as a handful of Bezier curves instead of a
-        // dense polyline.
-        for (const piece of tex.pieces){
-          const segs = arcToBezierSegments(piece.cx, piece.cy, piece.radius, piece.u0, piece.u1);
-          if (!segs.length) continue;
-          const sweep = Math.abs(piece.u1 - piece.u0) * 2 * Math.PI;   // u is a fraction of a full turn, not radians
-          pathStats.paths++;
-          if (Math.abs(sweep - 2*Math.PI) < 1e-4) pathStats.closedPaths++;
-          pathStats.segments += segs.length;   // one per emitted C token, matching computeDStats
-          pathStats.lenPx += piece.radius * sweep;
-          d.push('M', segs[0].p0[0].toFixed(2), segs[0].p0[1].toFixed(2));
-          for (const seg of segs){
-            d.push('C', seg.c1[0].toFixed(2), seg.c1[1].toFixed(2),
-                        seg.c2[0].toFixed(2), seg.c2[1].toFixed(2),
-                        seg.p3[0].toFixed(2), seg.p3[1].toFixed(2));
-          }
-        }
-      }
+      appendArcLayerD(d, pieces, L.texture, { geometry: T.geometry, mmToPx: pxPerMm() }, pathStats);
       const g = svgEl('g');
       g.id = 'g_' + L.id;
       g.setAttribute('fill', 'none');
@@ -134,7 +119,7 @@ export function renderResult(m){
       continue;
     }
     const segs = m.groups[L.id];
-    if (!segs || !segs.length) continue;
+    if (!(segs && segs.length) && !fillOut) continue;
     // The 'd' string/DOM group is always built regardless of this layer's
     // on/off checkbox (display:none just hides it visually — see
     // applyLayerStyle — and freezeCurrentGeneration relies on the geometry
@@ -151,13 +136,18 @@ export function renderResult(m){
     g.setAttribute('stroke-linejoin', 'round');
     const d = [];
     const stats = layerOn ? pathStats : null;
-    if (T.chain){
-      // Edge layer: chained into {pts, closed} pieces, run through its
+    if (T.geometry === 'paths'){
+      // {pts, closed} pieces — an edge layer's chained from its segments, a
+      // fill layer's decoded from its payload — run through the layer's
       // texture stack (an empty one hands them back untouched), then one
       // subpath each — Z where a piece is still closed.
-      const tex = applyTextureStack({ rep: 'paths', paths: edgePieces(L, T, segs, m) }, L.texture,
+      const paths = T.chain ? edgePieces(L, T, segs, m) : pathsFromPayload(fillOut);
+      const tex = applyTextureStack({ rep: 'paths', paths }, L.texture,
         { geometry: T.geometry, mmToPx: pxPerMm() });
       for (const { pts, closed } of tex.paths) appendPolylineD(d, pts, closed, stats);
+    } else if (T.geometry === 'dots'){
+      // Stipple's marks, one subpath each; no texture filter takes dots.
+      appendDotsD(d, fillOut, stats);
     } else {
       // Hatch: one path per layer, one subpath per segment: subpaths stay
       // separate pen strokes for plotter software; nothing is joined or
@@ -181,7 +171,10 @@ export function renderResult(m){
   lastLiveStats = {
     segments: pathStats.segments, paths: pathStats.paths, closedPaths: pathStats.closedPaths,
     rawLenByLayer, ms: m.ms,
-    hatchCapped: m.counts.hatchCapped, shadowCapped: m.counts.shadowCapped,
+    // Any fill layer that hit the Fill cap: Hatch's shared flag, or a newer
+    // type's own (counts.fillCapped, keyed by layer id).
+    fillCapped: !!m.counts.hatchCapped || Object.keys(m.counts.fillCapped || {}).length > 0,
+    shadowCapped: m.counts.shadowCapped,
   };
   refreshStatusR();
 }
@@ -221,6 +214,6 @@ export function refreshStatusR(){
     $('statusR').textContent = s.segments.toLocaleString() + ' segments · ' +
       s.paths.toLocaleString() + ' paths (' + s.closedPaths.toLocaleString() + ' closed) · ' +
       lenMm.toLocaleString(undefined, {maximumFractionDigits:0}) + ' mm · ' + s.ms + ' ms' +
-      (s.hatchCapped ? ' · hatch capped' : '') + (s.shadowCapped ? ' · shadow budget hit (partial)' : '');
+      (s.fillCapped ? ' · fill capped' : '') + (s.shadowCapped ? ' · shadow budget hit (partial)' : '');
   }
 }
